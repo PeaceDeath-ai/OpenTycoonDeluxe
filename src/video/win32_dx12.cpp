@@ -896,11 +896,16 @@ void VideoDriver_Win32DX12::Paint()
 		uint8_t *src = this->cpu_frame_buffer.data();
 		uint8_t *dst = static_cast<uint8_t *>(upload_ptr);
 
-		int top = has_dirty_rect ? dirty_top : 0;
-		int bottom = has_dirty_rect ? dirty_bottom : this->height;
-
-		for (int y = top; y < bottom; ++y) {
-			memcpy(dst + y * this->upload_pitch, src + y * src_pitch_bytes, width_bytes);
+		if (has_dirty_rect) {
+			size_t copy_bytes = static_cast<size_t>(dirty_right - dirty_left) * bytes_per_pixel;
+			size_t x_offset = static_cast<size_t>(dirty_left) * bytes_per_pixel;
+			for (int y = dirty_top; y < dirty_bottom; ++y) {
+				memcpy(dst + y * this->upload_pitch + x_offset, src + y * src_pitch_bytes + x_offset, copy_bytes);
+			}
+		} else {
+			for (int y = 0; y < this->height; ++y) {
+				memcpy(dst + y * this->upload_pitch, src + y * src_pitch_bytes, width_bytes);
+			}
 		}
 		this->game_upload_buffer->Unmap(0, nullptr);
 	}
