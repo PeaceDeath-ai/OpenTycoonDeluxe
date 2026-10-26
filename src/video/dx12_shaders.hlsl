@@ -102,6 +102,48 @@ float SampleLuminance(float2 uv)
     return dot(col, float3(0.299f, 0.587f, 0.114f));
 }
 
+// Local elevation proxy: how much brighter a pixel is than the ground directly below it
+// (in screen space +y points toward the viewer, so "below" is where the ground under an
+// object sits). Flat terrain yields ~0 regardless of its absolute brightness, which kills
+// false shadows on plain textures. Only true silhouette objects rise above zero.
+float ComputeHeightProxy(float2 uv, float2 texel)
+{
+    float centerLum = SampleLuminance(uv);
+    float groundLum = min(SampleLuminance(uv + float2( 0.0f, 4.0f) * texel),
+                     min(SampleLuminance(uv + float2(-2.0f, 8.0f) * texel),
+                         SampleLuminance(uv + float2( 2.0f, 8.0f) * texel)));
+    return saturate(centerLum - groundLum);
+}
+
+// Screen-space directional shadow marching driven by the local elevation proxy.
+// A pixel is darkened only when an occluder toward the sun genuinely stands above the
+// ground AND above the receiver. March length is capped so shadows never smear across
+// half the screen.
+float ComputeDirectionalShadow(float2 uv, float2 lightDir, float2 texel)
+{
+    float centerH = ComputeHeightProxy(uv, texel);
+    float shadow = 1.0f;
+
+    const int kSteps = 5;
+    float stepLen = 1.5f;
+    for (int i = 0; i < kSteps; ++i)
+    {
+        float2 sampleUV = uv + lightDir * texel * stepLen;
+        float occluderH = ComputeHeightProxy(sampleUV, texel);
+
+        // Occluder must be a real elevated silhouette and higher than the receiver.
+        float elevation = occluderH - centerH;
+        if (occluderH > 0.04f && elevation > 0.05f)
+        {
+            float distFade = 1.0f - (float)i / (float)kSteps;
+            float occl = saturate(elevation * 3.0f) * distFade;
+            shadow = min(shadow, 1.0f - occl * 0.55f);
+        }
+        stepLen *= 1.9f;
+    }
+    return shadow;
+}
+
 // Edge-Directed Anti-Aliasing (EDAA) for High-Res 32bpp Pixel-Art Smoothing
 float3 SmoothPixelJaggies(float2 uv, float3 centerCol, float2 texel)
 {
@@ -261,6 +303,11 @@ float4 PSMain(VSOutput input) : SV_TARGET
 
     // Apply diffuse normal modulation and AO
     float3 litColor = baseColor * diffuseShading * aoFactor;
+
+    // 3b. Screen-space directional shadows (trees / terrain steps / buildings cast onto ground)
+    float2 lightDir2D = normalize(float2(L.x, -L.y));
+    float dirShadow = ComputeDirectionalShadow(uv, lightDir2D, texel);
+    litColor *= lerp(0.62f, 1.0f, dirShadow);
 
     // 4. Neon Emission Bloom for windows and signals
     float3 emission = CalculateNeonEmission(uv, baseColor, texel);
