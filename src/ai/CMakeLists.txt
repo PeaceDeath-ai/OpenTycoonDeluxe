@@ -13,4 +13,12 @@ add_files(
     ai_scanner.hpp
     strategic_planner.cpp
     strategic_planner.h
+    neural_context.cpp
+    neural_context.h
+    experience_memory.cpp
+    experience_memory.h
+    neural_bridge.cpp
+    neural_bridge.h
+    neural_builder.cpp
+    neural_builder.h
 )

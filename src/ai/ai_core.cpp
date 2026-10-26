@@ -20,6 +20,10 @@
 #include "ai_config.hpp"
 #include "ai_info.hpp"
 #include "strategic_planner.h"
+#include "neural_context.h"
+#include "experience_memory.h"
+#include "neural_bridge.h"
+#include "neural_builder.h"
 #include "ai.hpp"
 
 #include "../safeguards.h"
@@ -90,15 +94,26 @@ static constexpr PerformanceElement GetAIPerformanceElement(CompanyID company)
 	assert(_settings_game.difficulty.competitor_speed <= 4);
 	if ((AI::frame_counter & ((1 << (4 - _settings_game.difficulty.competitor_speed)) - 1)) != 0) return;
 
+	// Main-thread dispatch of completed background neural inference queries
+	NeuralBridge::GetInstance().Tick();
+
 	for (const Company *c : Company::Iterate()) {
 		if (c->is_ai) {
 			PerformanceMeasurer framerate(GetAIPerformanceElement(c->index));
 			AutoRestoreBackup cur_company(_current_company, c->index);
 			c->ai_instance->GameLoop();
 
-			// Next-Gen Strategic AI Planning: periodic high-level corridor & freight chain evaluation
+			// Multi-Agent Neural Competitor cycle:
+			// 1. Audit active routes and learn from operational profits/losses
+			NeuralBuilder::GetInstance().AuditOperationalRoutes(c->index);
+
+			// 2. Periodic strategic deliberation with personality-driven goals & taboo penalty memory
 			if ((AI::frame_counter & 511) == 0 && (CompanyID)GB(AI::frame_counter, 9, 4) == c->index) {
 				StrategicPlanner::GetInstance().EvaluateCompanyStrategy(c->index);
+				CompanyPersonality pers = GetCompanyPersonality(c->index);
+				NeuralBridge::GetInstance().QueryDecisionAsync(c->index, pers, [](const NeuralDecision &dec) {
+					NeuralBuilder::GetInstance().ExecuteDecision(dec);
+				});
 			}
 
 			/* Occasionally collect garbage; every 255 ticks do one company.
@@ -170,6 +185,7 @@ static constexpr PerformanceElement GetAIPerformanceElement(CompanyID company)
 	if (AI::scanner_info != nullptr) AI::Uninitialize(true);
 
 	AI::frame_counter = 0;
+	ExperienceMemory::GetInstance().LoadDataset("ai_experience.jsonl");
 	if (AI::scanner_info == nullptr) {
 		TarScanner::DoScan(TarScanner::Mode::AI);
 		AI::scanner_info = std::make_unique<AIScannerInfo>();
