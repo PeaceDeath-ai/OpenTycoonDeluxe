@@ -1,6 +1,6 @@
-// DirectX 12 Modern PBR, RCAS Sharpener & Dynamic Weather Shaders for OpenTTD
-// High-fidelity isometric shading: Pseudo-PBR Normals (Sobel filter), Water Specular & Fresnel,
-// Screen-Space Ambient Occlusion (SSAO), AMD FidelityFX RCAS Sharpener, and Dynamic Weather.
+// DirectX 12 Modern PBR, Edge-Directed Anti-Aliasing, Neon Emission & Dynamic Weather for OpenTTD
+// High-fidelity isometric shading: Anti-Pixelated Edge Smoothing, Pseudo-PBR Normals (Sobel filter),
+// Water Specular & Fresnel, Screen-Space Ambient Occlusion (SSAO), Neon Emission Bloom and Dynamic Weather.
 
 cbuffer WeatherConstants : register(b0)
 {
@@ -77,18 +77,23 @@ float FBM(float2 p)
     return v;
 }
 
-float3 SampleGameColor(float2 uv)
+float4 SampleGameRaw(float2 uv)
 {
     int3 texCoord = int3((int)(uv.x * c_screen_size.x), (int)(uv.y * c_screen_size.y), 0);
     if (c_is_8bpp != 0)
     {
         uint palIndex = g_texGame8bpp.Load(texCoord);
-        return g_texPalette.Load(int3(palIndex, 0, 0)).rgb;
+        return g_texPalette.Load(int3(palIndex, 0, 0));
     }
     else
     {
-        return g_texGame.Load(texCoord).rgb;
+        return g_texGame.Load(texCoord);
     }
+}
+
+float3 SampleGameColor(float2 uv)
+{
+    return SampleGameRaw(uv).rgb;
 }
 
 float SampleLuminance(float2 uv)
@@ -97,27 +102,43 @@ float SampleLuminance(float2 uv)
     return dot(col, float3(0.299f, 0.587f, 0.114f));
 }
 
-// Robust Contrast-Adaptive Sharpening (RCAS)
-float3 ApplyRCAS(float2 uv, float3 centerCol, float2 texel)
+// Edge-Directed Anti-Aliasing (EDAA) for High-Res 32bpp Pixel-Art Smoothing
+float3 SmoothPixelJaggies(float2 uv, float3 centerCol, float2 texel)
 {
-    float3 colN = SampleGameColor(uv + float2(0.0f, -texel.y));
-    float3 colS = SampleGameColor(uv + float2(0.0f,  texel.y));
-    float3 colW = SampleGameColor(uv + float2(-texel.x, 0.0f));
-    float3 colE = SampleGameColor(uv + float2( texel.x, 0.0f));
+    float3 colN  = SampleGameColor(uv + float2(0.0f, -texel.y));
+    float3 colS  = SampleGameColor(uv + float2(0.0f,  texel.y));
+    float3 colW  = SampleGameColor(uv + float2(-texel.x, 0.0f));
+    float3 colE  = SampleGameColor(uv + float2( texel.x, 0.0f));
+    float3 colNW = SampleGameColor(uv + float2(-texel.x, -texel.y));
+    float3 colNE = SampleGameColor(uv + float2( texel.x, -texel.y));
+    float3 colSW = SampleGameColor(uv + float2(-texel.x,  texel.y));
+    float3 colSE = SampleGameColor(uv + float2( texel.x,  texel.y));
 
-    float lumM = dot(centerCol, float3(0.299f, 0.587f, 0.114f));
-    float lumN = dot(colN, float3(0.299f, 0.587f, 0.114f));
-    float lumS = dot(colS, float3(0.299f, 0.587f, 0.114f));
-    float lumW = dot(colW, float3(0.299f, 0.587f, 0.114f));
-    float lumE = dot(colE, float3(0.299f, 0.587f, 0.114f));
+    float lumM  = dot(centerCol, float3(0.299f, 0.587f, 0.114f));
+    float lumN  = dot(colN,  float3(0.299f, 0.587f, 0.114f));
+    float lumS  = dot(colS,  float3(0.299f, 0.587f, 0.114f));
+    float lumW  = dot(colW,  float3(0.299f, 0.587f, 0.114f));
+    float lumE  = dot(colE,  float3(0.299f, 0.587f, 0.114f));
+    float lumNW = dot(colNW, float3(0.299f, 0.587f, 0.114f));
+    float lumNE = dot(colNE, float3(0.299f, 0.587f, 0.114f));
+    float lumSW = dot(colSW, float3(0.299f, 0.587f, 0.114f));
+    float lumSE = dot(colSE, float3(0.299f, 0.587f, 0.114f));
 
-    float minLum = min(lumM, min(min(lumN, lumS), min(lumW, lumE)));
-    float maxLum = max(lumM, max(max(lumN, lumS), max(lumW, lumE)));
+    float edgeH = abs((lumNW + 2.0f * lumN + lumNE) - (lumSW + 2.0f * lumS + lumSE));
+    float edgeV = abs((lumNW + 2.0f * lumW + lumSW) - (lumNE + 2.0f * lumE + lumSE));
+    float edgeStrength = saturate(edgeH + edgeV);
 
-    // Sharpness factor (0.22 gives crisp outlines without ringing halo)
-    float sharpness = 0.22f;
+    float edgeD1 = abs(dot(colNW, float3(0.33f, 0.33f, 0.33f)) - dot(colSE, float3(0.33f, 0.33f, 0.33f)));
+    float edgeD2 = abs(dot(colNE, float3(0.33f, 0.33f, 0.33f)) - dot(colSW, float3(0.33f, 0.33f, 0.33f)));
+
+    float3 blendDiag = (edgeD1 < edgeD2) ? (colNW + colSE) * 0.5f : (colNE + colSW) * 0.5f;
+    float3 blendCross = (colN + colS + colW + colE) * 0.25f;
+
+    float3 smoothed = lerp(centerCol, lerp(blendCross, blendDiag, 0.55f), edgeStrength * 0.45f);
+
+    float sharpness = 0.25f;
     float peak = -1.0f / (sharpness * 4.0f + 1.0f);
-    float3 sharpCol = (colN + colS + colW + colE) * (-peak) + centerCol * (1.0f + 4.0f * peak);
+    float3 sharpCol = (colN + colS + colW + colE) * (-peak) + smoothed * (1.0f + 4.0f * peak);
 
     return clamp(sharpCol, min(centerCol, min(min(colN, colS), min(colW, colE))),
                            max(centerCol, max(max(colN, colS), max(colW, colE))));
@@ -165,14 +186,38 @@ float DownwardSnow(float2 uv, float scale, float speed)
     return flake * (0.4f + 0.6f * h);
 }
 
+// Neon Emission: detect windows, headlights, and railway signals
+float3 CalculateNeonEmission(float2 uv, float3 baseColor, float2 texel)
+{
+    // Window yellow/orange light, red/green signal lights
+    bool isWarmLight = (baseColor.r > 0.85f && baseColor.g > 0.65f && baseColor.b < 0.35f);
+    bool isTrafficRed = (baseColor.r > 0.80f && baseColor.g < 0.20f && baseColor.b < 0.20f);
+    bool isTrafficGreen = (baseColor.g > 0.80f && baseColor.r < 0.25f && baseColor.b < 0.35f);
+
+    float3 emissiveGlow = float3(0.0f, 0.0f, 0.0f);
+    if (isWarmLight || isTrafficRed || isTrafficGreen)
+    {
+        // 4-tap cross bloom blur for soft neon halo
+        float3 glowTap = float3(0.0f, 0.0f, 0.0f);
+        glowTap += SampleGameColor(uv + float2(-texel.x * 2.0f, 0.0f));
+        glowTap += SampleGameColor(uv + float2( texel.x * 2.0f, 0.0f));
+        glowTap += SampleGameColor(uv + float2(0.0f, -texel.y * 2.0f));
+        glowTap += SampleGameColor(uv + float2(0.0f,  texel.y * 2.0f));
+        glowTap *= 0.25f;
+
+        emissiveGlow = baseColor * 0.40f + glowTap * 0.20f;
+    }
+    return emissiveGlow;
+}
+
 float4 PSMain(VSOutput input) : SV_TARGET
 {
     float2 uv = input.uv;
     float2 texel = 1.0f / c_screen_size;
 
-    // 1. Base Game Pixel with RCAS adaptive edge enhancement
+    // 1. Base Game Pixel with Edge-Directed Anti-Aliasing (EDAA) + RCAS Sharpener
     float3 rawColor = SampleGameColor(uv);
-    float3 baseColor = ApplyRCAS(uv, rawColor, texel);
+    float3 baseColor = SmoothPixelJaggies(uv, rawColor, texel);
 
     // 2. Pseudo-PBR: Surface Normal Reconstruction via Sobel filter
     float lumTL = SampleLuminance(uv + float2(-texel.x, -texel.y));
@@ -217,7 +262,11 @@ float4 PSMain(VSOutput input) : SV_TARGET
     // Apply diffuse normal modulation and AO
     float3 litColor = baseColor * diffuseShading * aoFactor;
 
-    // 4. Water detection & Specular / Fresnel highlights
+    // 4. Neon Emission Bloom for windows and signals
+    float3 emission = CalculateNeonEmission(uv, baseColor, texel);
+    litColor += emission;
+
+    // 5. Water detection & Specular / Fresnel highlights
     bool isWater = (baseColor.b > baseColor.r * 1.35f) && (baseColor.b > baseColor.g * 0.95f) && (baseColor.b > 0.20f);
     if (isWater)
     {
@@ -236,14 +285,14 @@ float4 PSMain(VSOutput input) : SV_TARGET
         litColor += float3(1.0f, 0.98f, 0.90f) * (specular * 0.45f);
     }
 
-    // 5. Gentle Floating Cloud Shadows
+    // 6. Gentle Floating Cloud Shadows
     float2 cloudUV = uv * float2(2.0f, 1.2f) + float2(c_time * 0.005f + c_wind_speed * 0.003f, c_time * 0.002f);
     float cloudNoise = FBM(cloudUV);
     float cloudShadow = smoothstep(0.50f, 0.75f, cloudNoise) * c_cloud_density * 0.18f;
     float3 cloudMult = lerp(1.0f, float3(0.88f, 0.90f, 0.94f), cloudShadow);
     litColor *= cloudMult;
 
-    // 6. Subtle Dynamic Weather
+    // 7. Subtle Dynamic Weather
     float weatherType = c_weather_type;
     float weatherIntensity = c_weather_intensity;
 
@@ -280,7 +329,7 @@ float4 PSMain(VSOutput input) : SV_TARGET
         litColor = lerp(litColor, fogColor, fog * c_fog_density * 0.25f);
     }
 
-    // 7. Final Output
+    // 8. Final Output
     if (c_hdr_mode != 0)
     {
         return float4(litColor, 1.0f);
