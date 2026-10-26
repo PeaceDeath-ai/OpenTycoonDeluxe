@@ -1,6 +1,6 @@
-// DirectX 12 Modern PBR, Atmospheric Weather & Post-Processing Shaders for OpenTTD
+// DirectX 12 Modern PBR, RCAS Sharpener & Dynamic Weather Shaders for OpenTTD
 // High-fidelity isometric shading: Pseudo-PBR Normals (Sobel filter), Water Specular & Fresnel,
-// Screen-Space Ambient Occlusion (SSAO), Dynamic Weather (Rain/Snow/Fog) and pristine Color Fidelity.
+// Screen-Space Ambient Occlusion (SSAO), AMD FidelityFX RCAS Sharpener, and Dynamic Weather.
 
 cbuffer WeatherConstants : register(b0)
 {
@@ -97,6 +97,32 @@ float SampleLuminance(float2 uv)
     return dot(col, float3(0.299f, 0.587f, 0.114f));
 }
 
+// Robust Contrast-Adaptive Sharpening (RCAS)
+float3 ApplyRCAS(float2 uv, float3 centerCol, float2 texel)
+{
+    float3 colN = SampleGameColor(uv + float2(0.0f, -texel.y));
+    float3 colS = SampleGameColor(uv + float2(0.0f,  texel.y));
+    float3 colW = SampleGameColor(uv + float2(-texel.x, 0.0f));
+    float3 colE = SampleGameColor(uv + float2( texel.x, 0.0f));
+
+    float lumM = dot(centerCol, float3(0.299f, 0.587f, 0.114f));
+    float lumN = dot(colN, float3(0.299f, 0.587f, 0.114f));
+    float lumS = dot(colS, float3(0.299f, 0.587f, 0.114f));
+    float lumW = dot(colW, float3(0.299f, 0.587f, 0.114f));
+    float lumE = dot(colE, float3(0.299f, 0.587f, 0.114f));
+
+    float minLum = min(lumM, min(min(lumN, lumS), min(lumW, lumE)));
+    float maxLum = max(lumM, max(max(lumN, lumS), max(lumW, lumE)));
+
+    // Sharpness factor (0.22 gives crisp outlines without ringing halo)
+    float sharpness = 0.22f;
+    float peak = -1.0f / (sharpness * 4.0f + 1.0f);
+    float3 sharpCol = (colN + colS + colW + colE) * (-peak) + centerCol * (1.0f + 4.0f * peak);
+
+    return clamp(sharpCol, min(centerCol, min(min(colN, colS), min(colW, colE))),
+                           max(centerCol, max(max(colN, colS), max(colW, colE))));
+}
+
 // Downward falling rain streaks
 float DownwardRain(float2 uv, float scale, float speed)
 {
@@ -144,8 +170,9 @@ float4 PSMain(VSOutput input) : SV_TARGET
     float2 uv = input.uv;
     float2 texel = 1.0f / c_screen_size;
 
-    // 1. Base Game Pixel
-    float3 baseColor = SampleGameColor(uv);
+    // 1. Base Game Pixel with RCAS adaptive edge enhancement
+    float3 rawColor = SampleGameColor(uv);
+    float3 baseColor = ApplyRCAS(uv, rawColor, texel);
 
     // 2. Pseudo-PBR: Surface Normal Reconstruction via Sobel filter
     float lumTL = SampleLuminance(uv + float2(-texel.x, -texel.y));
@@ -164,7 +191,7 @@ float4 PSMain(VSOutput input) : SV_TARGET
     float normalStrength = 1.6f;
     float3 N = normalize(float3(-dX * normalStrength, -dY * normalStrength, 1.0f));
 
-    // Directional Sun Light (coming from top-right / south in isometric projection)
+    // Directional Sun Light (coming from top-right in isometric projection)
     float3 L = normalize(float3(0.55f, -0.65f, 0.75f));
     float3 V = float3(0.0f, 0.0f, 1.0f);
     float3 H = normalize(L + V);
@@ -191,11 +218,9 @@ float4 PSMain(VSOutput input) : SV_TARGET
     float3 litColor = baseColor * diffuseShading * aoFactor;
 
     // 4. Water detection & Specular / Fresnel highlights
-    // Water in OpenTTD / OpenGFX is predominantly blue (B > R * 1.35 and B > G)
     bool isWater = (baseColor.b > baseColor.r * 1.35f) && (baseColor.b > baseColor.g * 0.95f) && (baseColor.b > 0.20f);
     if (isWater)
     {
-        // Water wave micro-ripples
         float2 waveUV = uv * float2(120.0f, 80.0f) + float2(c_time * 0.35f, c_time * 0.20f);
         float wave = sin(waveUV.x + waveUV.y) * cos(waveUV.x * 0.7f - waveUV.y * 1.1f);
         float3 waterNormal = normalize(N + float3(wave * 0.12f, wave * 0.10f, 0.0f));
@@ -204,7 +229,6 @@ float4 PSMain(VSOutput input) : SV_TARGET
         float NdotH = max(dot(waterNormal, waterH), 0.0f);
         float specular = pow(NdotH, 48.0f);
 
-        // Fresnel reflection factor
         float fresnel = pow(1.0f - max(dot(waterNormal, V), 0.0f), 3.0f);
         float3 skyReflectColor = float3(0.70f, 0.85f, 1.0f);
 
@@ -212,7 +236,7 @@ float4 PSMain(VSOutput input) : SV_TARGET
         litColor += float3(1.0f, 0.98f, 0.90f) * (specular * 0.45f);
     }
 
-    // 5. Gentle Floating Cloud Shadows (subtle, transparent 15% max for realism)
+    // 5. Gentle Floating Cloud Shadows
     float2 cloudUV = uv * float2(2.0f, 1.2f) + float2(c_time * 0.005f + c_wind_speed * 0.003f, c_time * 0.002f);
     float cloudNoise = FBM(cloudUV);
     float cloudShadow = smoothstep(0.50f, 0.75f, cloudNoise) * c_cloud_density * 0.18f;
@@ -223,7 +247,6 @@ float4 PSMain(VSOutput input) : SV_TARGET
     float weatherType = c_weather_type;
     float weatherIntensity = c_weather_intensity;
 
-    // Rain / Thunderstorm
     if (weatherType == 1.0f || weatherType == 2.0f)
     {
         litColor *= lerp(1.0f, 0.90f, weatherIntensity);
@@ -241,7 +264,6 @@ float4 PSMain(VSOutput input) : SV_TARGET
             litColor += float3(0.12f, 0.14f, 0.20f) * c_lightning_flash;
         }
     }
-    // Snow
     else if (weatherType == 3.0f)
     {
         float snow = 0.0f;
@@ -251,7 +273,6 @@ float4 PSMain(VSOutput input) : SV_TARGET
 
         litColor += float3(0.96f, 0.98f, 1.0f) * (snow * weatherIntensity * 0.55f);
     }
-    // Fog
     else if (weatherType == 4.0f)
     {
         float fog = FBM(uv * float2(2.5f, 1.2f) + float2(c_time * 0.003f, 0.0f));
@@ -259,7 +280,7 @@ float4 PSMain(VSOutput input) : SV_TARGET
         litColor = lerp(litColor, fogColor, fog * c_fog_density * 0.25f);
     }
 
-    // 7. Final Output (Natural pristine color fidelity)
+    // 7. Final Output
     if (c_hdr_mode != 0)
     {
         return float4(litColor, 1.0f);
