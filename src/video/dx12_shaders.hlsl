@@ -18,6 +18,10 @@ cbuffer WeatherConstants : register(b0)
     float c_cloud_density;     // 0.0 to 1.0
     float c_fog_density;       // 0.0 to 1.0
     float2 c_camera_offset;    // Viewport pan offset for parallax
+    float c_season_autumn;     // 0.0 to 1.0 (Autumn foliage shift)
+    float c_season_snow;       // 0.0 to 1.0 (Winter snow layering)
+    float c_heat_haze_intensity; // Heat distortion strength
+    float c_unused_pad;
 };
 
 Texture2D<float4> g_texGame : register(t0);
@@ -257,6 +261,32 @@ float4 PSMain(VSOutput input) : SV_TARGET
     float2 uv = input.uv;
     float2 texel = 1.0f / c_screen_size;
 
+    // Optical Heat Haze Distortion over locomotive smoke & industrial chimneys
+    if (c_heat_haze_intensity > 0.01f)
+    {
+        float hazeMask = 0.0f;
+        [unroll]
+        for (int step = 1; step <= 5; ++step)
+        {
+            float2 checkUV = uv + float2(0.0f, texel.y * (float)step * 6.0f);
+            float3 c = SampleGameColor(checkUV);
+            float d1 = abs(c.r - c.g);
+            float d2 = abs(c.g - c.b);
+            if (d1 < 0.05f && d2 < 0.05f && c.r > 0.58f && c.r < 0.96f)
+            {
+                hazeMask = max(hazeMask, 1.0f - (float)step * 0.18f);
+            }
+        }
+        if (hazeMask > 0.02f)
+        {
+            float2 hazeWarp = float2(
+                sin(uv.y * 220.0f + c_time * 12.0f),
+                cos(uv.x * 180.0f + c_time * 9.0f)
+            ) * (texel * 2.8f * hazeMask * c_heat_haze_intensity);
+            uv += hazeWarp;
+        }
+    }
+
     // 1. Base Game Pixel with Edge-Directed Anti-Aliasing (EDAA) + RCAS Sharpener
     float3 rawColor = SampleGameColor(uv);
     float3 baseColor = SmoothPixelJaggies(uv, rawColor, texel);
@@ -330,6 +360,44 @@ float4 PSMain(VSOutput input) : SV_TARGET
 
         litColor = lerp(litColor, skyReflectColor, fresnel * 0.30f);
         litColor += float3(1.0f, 0.98f, 0.90f) * (specular * 0.45f);
+    }
+
+    // 5.5 Seasonal Foliage & Snow Layering
+    if (c_season_autumn > 0.01f)
+    {
+        bool isGreen = (baseColor.g > baseColor.r + 0.035f && baseColor.g > baseColor.b + 0.035f);
+        if (isGreen)
+        {
+            bool isCanopy = (baseColor.g < 0.44f && baseColor.r > 0.10f);
+            if (isCanopy)
+            {
+                float leafNoise = frac(sin(dot(floor(uv * c_screen_size * 0.08f), float2(12.9898f, 78.233f))) * 43758.5453f);
+                float3 autumnColor = lerp(float3(0.86f, 0.62f, 0.14f), float3(0.78f, 0.28f, 0.12f), leafNoise);
+                float canopyLum = dot(baseColor, float3(0.299f, 0.587f, 0.114f));
+                float3 autumnFoliage = autumnColor * (canopyLum * 2.2f);
+                litColor = lerp(litColor, autumnFoliage, c_season_autumn * 0.88f);
+            }
+            else
+            {
+                float3 deadLawn = baseColor * 0.70f + float3(0.48f, 0.44f, 0.22f) * 0.30f;
+                litColor = lerp(litColor, deadLawn, c_season_autumn * 0.60f);
+            }
+        }
+    }
+
+    if (c_season_snow > 0.01f)
+    {
+        // Snow accumulation on flat tops (roofs, terraces, mountain plateaus)
+        float isFlatTop = smoothstep(0.75f, 0.94f, N.z);
+        float isSnowSurface = isFlatTop * (1.0f - isWater);
+        float3 snowShade = float3(0.92f, 0.95f, 1.0f);
+        litColor = lerp(litColor, snowShade * (0.85f + 0.15f * NdotL), isSnowSurface * c_season_snow * 0.78f);
+
+        if (isWater > 0.5f)
+        {
+            float3 iceColor = float3(0.60f, 0.74f, 0.84f);
+            litColor = lerp(litColor, iceColor, c_season_snow * 0.70f);
+        }
     }
 
     // 6. Gentle Floating Cloud Shadows

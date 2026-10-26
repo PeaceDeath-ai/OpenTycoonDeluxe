@@ -40,7 +40,11 @@ struct alignas(256) DX12WeatherConstants {
 	float cloud_density = 0.65f;    ///< Moving cloud shadows
 	float fog_density = 0.40f;      ///< Fog thickness
 	float camera_offset[2] = { 0.0f, 0.0f }; ///< Viewport pan offset
-	uint32_t _padding[16] = {};     ///< Align to 256 bytes
+	float season_autumn = 0.0f;     ///< 0.0 to 1.0 (Autumn foliage)
+	float season_snow = 0.0f;       ///< 0.0 to 1.0 (Winter snow cover)
+	float heat_haze_intensity = 1.0f; ///< Heat haze strength
+	float unused_pad = 0.0f;
+	uint32_t _padding[12] = {};     ///< Align to 256 bytes
 };
 
 /** DirectX 12 Video Driver with HDR and Dynamic Weather. */

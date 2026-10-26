@@ -45,6 +45,10 @@ cbuffer WeatherConstants : register(b0)
     float c_cloud_density;
     float c_fog_density;
     float2 c_camera_offset;
+    float c_season_autumn;
+    float c_season_snow;
+    float c_heat_haze_intensity;
+    float c_unused_pad;
 };
 
 Texture2D<float4> g_texGame : register(t0);
@@ -935,6 +939,24 @@ void VideoDriver_Win32DX12::Paint()
 		cb->bloom_intensity = 0.0f;
 		cb->cloud_density = 0.35f;
 		cb->fog_density = 0.25f;
+
+		// Расчет сезонов по внутриигровому календарю:
+		// Зима: декабрь(11), январь(0), февраль(1)
+		// Осень: сентябрь(8), октябрь(9), ноябрь(10)
+		int m = static_cast<int>(TimerGameCalendar::month);
+		float target_snow = (m == 11 || m == 0 || m == 1) ? 1.0f : 0.0f;
+		float target_autumn = (m == 8 || m == 9 || m == 10) ? 1.0f : 0.0f;
+
+		// Плавный интерполяционный переход (10-15 секунд) без резких скачков
+		static float s_cur_snow = 0.0f;
+		static float s_cur_autumn = 0.0f;
+		s_cur_snow += (target_snow - s_cur_snow) * std::clamp(dt * 0.15f, 0.0f, 1.0f);
+		s_cur_autumn += (target_autumn - s_cur_autumn) * std::clamp(dt * 0.15f, 0.0f, 1.0f);
+
+		cb->season_autumn = s_cur_autumn;
+		cb->season_snow = s_cur_snow;
+		cb->heat_haze_intensity = 1.0f;
+		cb->unused_pad = 0.0f;
 	}
 
 	// 4. Record D3D12 Commands
