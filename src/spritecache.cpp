@@ -222,10 +222,48 @@ static bool ResizeSpriteIn(SpriteLoader::SpriteCollection &sprite, ZoomLevel src
 	dest_sprite.AllocateData(tgt, static_cast<size_t>(dest_sprite.width) * dest_sprite.height);
 
 	SpriteLoader::CommonPixel *dst = dest_sprite.data;
+	int src_w = src_sprite.width;
+	int src_h = src_sprite.height;
+
+	/* Smooth edge-preserving upscale for 1x sprites into 4x zoom */
 	for (int y = 0; y < dest_sprite.height; y++) {
-		const SpriteLoader::CommonPixel *src_ln = &src_sprite.data[y / scaled_1 * src_sprite.width];
+		int sy0 = y / scaled_1;
+		int sy1 = std::min(sy0 + 1, src_h - 1);
+		int fy = (y % scaled_1);
+
+		const SpriteLoader::CommonPixel *row0 = &src_sprite.data[sy0 * src_w];
+		const SpriteLoader::CommonPixel *row1 = &src_sprite.data[sy1 * src_w];
+
 		for (int x = 0; x < dest_sprite.width; x++) {
-			*dst = src_ln[x / scaled_1];
+			int sx0 = x / scaled_1;
+			int sx1 = std::min(sx0 + 1, src_w - 1);
+			int fx = (x % scaled_1);
+
+			const auto &p00 = row0[sx0];
+			const auto &p10 = row0[sx1];
+			const auto &p01 = row1[sx0];
+			const auto &p11 = row1[sx1];
+
+			if (p00.a == 0 && (p10.a == 0 || p01.a == 0)) {
+				*dst = p00;
+			} else if (p00.a == 255 && p10.a == 255 && p01.a == 255 && p11.a == 255) {
+				// 32bpp smooth blending between adjacent texels
+				int w00 = (scaled_1 - fx) * (scaled_1 - fy);
+				int w10 = fx * (scaled_1 - fy);
+				int w01 = (scaled_1 - fx) * fy;
+				int w11 = fx * fy;
+				int total_w = scaled_1 * scaled_1;
+
+				SpriteLoader::CommonPixel p;
+				p.r = static_cast<uint8_t>((p00.r * w00 + p10.r * w10 + p01.r * w01 + p11.r * w11) / total_w);
+				p.g = static_cast<uint8_t>((p00.g * w00 + p10.g * w10 + p01.g * w01 + p11.g * w11) / total_w);
+				p.b = static_cast<uint8_t>((p00.b * w00 + p10.b * w10 + p01.b * w01 + p11.b * w11) / total_w);
+				p.a = 255;
+				p.m = p00.m;
+				*dst = p;
+			} else {
+				*dst = row0[sx0];
+			}
 			dst++;
 		}
 	}
