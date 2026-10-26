@@ -4083,9 +4083,27 @@ static bool TrainLocoHandler(Train *consist, bool mode)
 		CheckNextTrainTile(consist);
 	}
 
-	/* Handle stuck trains. */
+	/* Handle stuck trains and active PBS deadlock resolution */
 	if (!mode && consist->flags.Test(VehicleRailFlag::Stuck)) {
 		++consist->wait_counter;
+
+		/* Active PBS Deadlock Resolver: if train is stuck facing another stuck train, resolve immediately */
+		if (consist->wait_counter > Ticks::DAY_TICKS && (consist->wait_counter % 37 == 0)) {
+			Vehicle *blocker = nullptr;
+			FollowTrainReservation(consist, &blocker);
+			if (blocker != nullptr && blocker->type == VehicleType::Train) {
+				Train *bt = Train::From(blocker)->First();
+				if (bt != consist && bt->flags.Test(VehicleRailFlag::Stuck)) {
+					/* Mutual dependency (head-on cycle): lower index train yields track */
+					if (consist->index < bt->index) {
+						FreeTrainTrackReservation(consist);
+						ReverseTrainDirection(consist);
+						consist->wait_counter = 0;
+						return true;
+					}
+				}
+			}
+		}
 
 		/* Should we try reversing this tick if still stuck? */
 		bool turn_around = consist->wait_counter % (_settings_game.pf.wait_for_pbs_path * Ticks::DAY_TICKS) == 0 && _settings_game.pf.reverse_at_signals;
