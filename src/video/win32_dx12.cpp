@@ -872,19 +872,28 @@ void VideoDriver_Win32DX12::Paint()
 	}
 
 	// 1. Copy changed CPU lines to GPU Upload Buffer
+	int dirty_top = 0;
+	int dirty_bottom = this->height;
+	int dirty_left = 0;
+	int dirty_right = this->width;
+	bool has_dirty_rect = false;
+
+	if (!IsEmptyRect(this->dirty_rect)) {
+		dirty_top = std::max(0, this->dirty_rect.top);
+		dirty_bottom = std::min(this->height, this->dirty_rect.bottom);
+		dirty_left = std::max(0, this->dirty_rect.left);
+		dirty_right = std::min(this->width, this->dirty_rect.right);
+		has_dirty_rect = (dirty_top < dirty_bottom && dirty_left < dirty_right);
+	}
+
 	void *upload_ptr = nullptr;
 	D3D12_RANGE read_range = { 0, 0 };
 	if (SUCCEEDED(this->game_upload_buffer->Map(0, &read_range, &upload_ptr))) {
 		uint8_t *src = this->cpu_frame_buffer.data();
 		uint8_t *dst = static_cast<uint8_t *>(upload_ptr);
 
-		int top = 0;
-		int bottom = this->height;
-		// If dirty rect is valid, copy only dirty range of rows to eliminate CPU-GPU bottleneck!
-		if (!IsEmptyRect(this->dirty_rect)) {
-			top = std::max(0, this->dirty_rect.top);
-			bottom = std::min(this->height, this->dirty_rect.bottom);
-		}
+		int top = has_dirty_rect ? dirty_top : 0;
+		int bottom = has_dirty_rect ? dirty_bottom : this->height;
 
 		for (int y = top; y < bottom; ++y) {
 			memcpy(dst + y * this->upload_pitch, src + y * src_pitch_bytes, width_bytes);
@@ -957,7 +966,18 @@ void VideoDriver_Win32DX12::Paint()
 	src_loc.PlacedFootprint.Footprint.Depth = 1;
 	src_loc.PlacedFootprint.Footprint.RowPitch = static_cast<UINT>(this->upload_pitch);
 
-	this->command_list->CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, nullptr);
+	if (has_dirty_rect) {
+		D3D12_BOX box = {};
+		box.left = static_cast<UINT>(dirty_left);
+		box.top = static_cast<UINT>(dirty_top);
+		box.front = 0;
+		box.right = static_cast<UINT>(dirty_right);
+		box.bottom = static_cast<UINT>(dirty_bottom);
+		box.back = 1;
+		this->command_list->CopyTextureRegion(&dst_loc, dirty_left, dirty_top, 0, &src_loc, &box);
+	} else {
+		this->command_list->CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, nullptr);
+	}
 
 	barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
 	barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
