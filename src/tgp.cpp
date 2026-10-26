@@ -1048,6 +1048,47 @@ static void TgenSetTileHeight(TileIndex tile, int height)
 }
 
 /**
+ * Physical Hydraulic Erosion Simulation for TGP:
+ * Simulates water droplet transport of sediment down slopes to smooth pyramid steps into natural valleys.
+ */
+static void HeightMapHydraulicErosion(int iterations)
+{
+	if (_height_map.size_x <= 2 || _height_map.size_y <= 2) return;
+
+	for (int iter = 0; iter < iterations; ++iter) {
+		for (int y = 1; y < _height_map.size_y - 1; ++y) {
+			for (int x = 1; x < _height_map.size_x - 1; ++x) {
+				Height cur = _height_map.height(x, y);
+
+				Height min_neighbor = cur;
+				int min_x = x;
+				int min_y = y;
+
+				const int dx[4] = { 1, -1, 0, 0 };
+				const int dy[4] = { 0, 0, 1, -1 };
+
+				for (int i = 0; i < 4; ++i) {
+					Height nh = _height_map.height(x + dx[i], y + dy[i]);
+					if (nh < min_neighbor) {
+						min_neighbor = nh;
+						min_x = x + dx[i];
+						min_y = y + dy[i];
+					}
+				}
+
+				Height diff = cur - min_neighbor;
+				if (diff > I2H(1)) {
+					// Transfer eroded sediment down the steepest slope
+					Height sediment = diff / 4;
+					_height_map.height(x, y) -= sediment;
+					_height_map.height(min_x, min_y) += sediment;
+				}
+			}
+		}
+	}
+}
+
+/**
  * The main new land generator using Perlin noise. Desert landscape is handled
  * different to all others to give a desert valley between two high mountains.
  * Clearly if a low height terrain (flat/very flat) is chosen, then the tropic
@@ -1064,6 +1105,9 @@ void GenerateTerrainPerlin()
 	IncreaseGeneratingWorldProgress(GenWorldProgress::Landscape);
 
 	HeightMapNormalize();
+
+	// Apply hydraulic erosion passes to smooth pyramid steps
+	HeightMapHydraulicErosion(2);
 
 	IncreaseGeneratingWorldProgress(GenWorldProgress::Landscape);
 
