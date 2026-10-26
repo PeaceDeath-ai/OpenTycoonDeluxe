@@ -70,6 +70,12 @@ void LinkGraphSchedule::JoinNext()
 	if (this->running.empty()) return;
 	LinkGraphJob *next = this->running.front();
 	if (!next->IsScheduledToBeJoined()) return;
+
+	// Асинхронное неблокирующее слияние в синглплеере:
+	// Если тяжелый расчет на карте 2048x2048 еще идет в фоновом потоке,
+	// НЕ блокируем игровой цикл ожиданием thread.join(). Даем потоку спокойно закончить.
+	if (!_networking && !next->IsJobCompleted()) return;
+
 	this->running.pop_front();
 	LinkGraphID id = next->LinkGraphIndex();
 	delete next; // implicitly joins the thread
@@ -168,6 +174,15 @@ LinkGraphSchedule::~LinkGraphSchedule()
  */
 void StateGameLoop_LinkGraphPauseControl()
 {
+	// В синглплеере исключаем зависания и принудительную паузу игры из-за Link Graph:
+	// мир продолжает жить и работать без фризов, фоновый расчет подхватывается асинхронно.
+	if (!_networking) {
+		if (_pause_mode.Test(PauseMode::LinkGraph)) {
+			Command<Commands::Pause>::Post(PauseMode::LinkGraph, false);
+		}
+		return;
+	}
+
 	if (_pause_mode.Test(PauseMode::LinkGraph)) {
 		/* We are paused waiting on a job, check the job every tick. */
 		if (!LinkGraphSchedule::instance.IsJoinWithUnfinishedJobDue()) {
@@ -190,7 +205,7 @@ void StateGameLoop_LinkGraphPauseControl()
  */
 void AfterLoad_LinkGraphPauseControl()
 {
-	if (LinkGraphSchedule::instance.IsJoinWithUnfinishedJobDue()) {
+	if (_networking && LinkGraphSchedule::instance.IsJoinWithUnfinishedJobDue()) {
 		_pause_mode.Set(PauseMode::LinkGraph);
 	}
 }
@@ -201,7 +216,14 @@ void AfterLoad_LinkGraphPauseControl()
  */
 void OnTick_LinkGraph()
 {
-	if (TimerGameEconomy::date_fract != LinkGraphSchedule::SPAWN_JOIN_TICK) return;
+	if (TimerGameEconomy::date_fract != LinkGraphSchedule::SPAWN_JOIN_TICK) {
+		// В синглплеере мгновенно забираем результат расчета графа, как только он готов,
+		// чтобы грузовые маршруты обновлялись без ожидания полумесяца:
+		if (!_networking && !LinkGraphSchedule::instance.IsRunningEmpty()) {
+			LinkGraphSchedule::instance.JoinNext();
+		}
+		return;
+	}
 	TimerGameEconomy::Date offset{TimerGameEconomy::date.base() % (_settings_game.linkgraph.recalc_interval / EconomyTime::SECONDS_PER_DAY)};
 	if (offset == 0) {
 		LinkGraphSchedule::instance.SpawnNext();

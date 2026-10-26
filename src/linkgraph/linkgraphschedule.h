@@ -52,6 +52,7 @@ public:
 	static void Run(LinkGraphJob *job);
 	static void Clear();
 
+	bool IsRunningEmpty() const { return this->running.empty(); }
 	void SpawnNext();
 	bool IsJoinWithUnfinishedJobDue() const;
 	void JoinNext();
