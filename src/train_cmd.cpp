@@ -3898,10 +3898,23 @@ static bool TrainApproachingLineEnd(Train *moving_front, bool signal, bool rever
 		return false;
 	}
 
-	/* slow down */
+	/* Realistic progressive braking distance for heavy/high-speed trains */
 	consist->vehstatus.Set(VehState::TrainSlowing);
 	uint16_t break_speed = _breakdown_speeds[x & 0xF];
-	if (break_speed < consist->cur_speed) consist->cur_speed = break_speed;
+
+	/* Calculate smooth deceleration curve based on train mass */
+	uint32_t mass_factor = std::clamp<uint32_t>(consist->gcache.cached_weight / 250, 1, 8);
+	uint16_t progressive_speed = std::max<uint16_t>(15, break_speed * 16 / (16 + mass_factor));
+
+	if (progressive_speed < consist->cur_speed) {
+		/* Smooth step down: limit max deceleration per tick */
+		uint16_t max_decel = std::max<uint16_t>(12, consist->cur_speed / 8);
+		if (consist->cur_speed - progressive_speed > max_decel) {
+			consist->cur_speed -= max_decel;
+		} else {
+			consist->cur_speed = progressive_speed;
+		}
+	}
 
 	return true;
 }
