@@ -11,4 +11,6 @@ add_files(
     ai_instance.hpp
     ai_scanner.cpp
     ai_scanner.hpp
+    strategic_planner.cpp
+    strategic_planner.h
 )

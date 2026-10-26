@@ -19,6 +19,7 @@
 #include "ai_instance.hpp"
 #include "ai_config.hpp"
 #include "ai_info.hpp"
+#include "strategic_planner.h"
 #include "ai.hpp"
 
 #include "../safeguards.h"
@@ -94,6 +95,12 @@ static constexpr PerformanceElement GetAIPerformanceElement(CompanyID company)
 			PerformanceMeasurer framerate(GetAIPerformanceElement(c->index));
 			AutoRestoreBackup cur_company(_current_company, c->index);
 			c->ai_instance->GameLoop();
+
+			// Next-Gen Strategic AI Planning: periodic high-level corridor & freight chain evaluation
+			if ((AI::frame_counter & 511) == 0 && (CompanyID)GB(AI::frame_counter, 9, 4) == c->index) {
+				StrategicPlanner::GetInstance().EvaluateCompanyStrategy(c->index);
+			}
+
 			/* Occasionally collect garbage; every 255 ticks do one company.
 			 * Effectively collecting garbage once every two months per AI. */
 			if ((AI::frame_counter & 255) == 0 && (CompanyID)GB(AI::frame_counter, 8, 4) == c->index) {
