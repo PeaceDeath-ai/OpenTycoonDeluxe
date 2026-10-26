@@ -18,6 +18,7 @@
 #include "vehicle_type.h"
 #include "timer/timer_game_tick.h"
 #include "saveload/saveload_type.h"
+#include <map>
 
 using OrderListPool = Pool<OrderList, OrderListID, 128>;
 extern OrderListPool _orderlist_pool;
@@ -396,6 +397,7 @@ private:
 
 	TimerGameTick::Ticks timetable_duration{}; ///< NOSAVE: Total timetabled duration of the order list.
 	TimerGameTick::Ticks total_duration{}; ///< NOSAVE: Total (timetabled or not) duration of the order list.
+	std::map<StationID, TimerGameTick::TickCounter> last_station_departure; ///< NOSAVE: Last departure tick from station for headway synchronization.
 
 public:
 	/**
@@ -553,6 +555,17 @@ public:
 	 * @param delta By how many ticks has the total duration changed
 	 */
 	void UpdateTotalDuration(TimerGameTick::Ticks delta) { this->total_duration += delta; }
+
+	TimerGameTick::TickCounter GetLastStationDeparture(StationID st) const
+	{
+		auto it = this->last_station_departure.find(st);
+		return (it != this->last_station_departure.end()) ? it->second : 0;
+	}
+
+	void SetLastStationDeparture(StationID st, TimerGameTick::TickCounter tick)
+	{
+		this->last_station_departure[st] = tick;
+	}
 
 	void FreeChain(bool keep_orderlist = false);
 

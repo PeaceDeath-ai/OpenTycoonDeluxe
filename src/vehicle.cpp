@@ -2460,7 +2460,29 @@ void Vehicle::HandleLoading(bool mode)
 			/* Not the first call for this tick, or still loading */
 			if (mode || !this->vehicle_flags.Test(VehicleFlag::LoadingFinished) || this->current_order_time < wait_time) return;
 
+			// Automatic Headway / Clock-Face Interval Control:
+			// If this vehicle shares orders on a busy route, maintain equal spacing from the previous consist.
+			if (this->IsOrderListShared() && this->orders != nullptr && this->orders->GetNumVehicles() > 1 && this->last_station_visited != StationID::Invalid()) {
+				TimerGameTick::TickCounter last_dep = this->orders->GetLastStationDeparture(this->last_station_visited);
+				if (last_dep > 0) {
+					TimerGameTick::Ticks headway = 0;
+					if (this->round_trip_time > 0) {
+						headway = this->round_trip_time / this->orders->GetNumVehicles();
+					} else {
+						headway = 200; // Base safe headway
+					}
+					TimerGameTick::Ticks max_wait = std::clamp<TimerGameTick::Ticks>(headway, 120, 800);
+					if (TimerGameTick::counter < last_dep + max_wait) {
+						return; // Hold at platform to preserve clock-face headway
+					}
+				}
+			}
+
 			this->PlayLeaveStationSound();
+
+			if (this->IsOrderListShared() && this->orders != nullptr && this->last_station_visited != StationID::Invalid()) {
+				this->orders->SetLastStationDeparture(this->last_station_visited, TimerGameTick::counter);
+			}
 
 			this->LeaveStation();
 
