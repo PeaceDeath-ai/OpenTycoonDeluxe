@@ -35,12 +35,12 @@ struct MixerChannel {
 	bool is16bit;
 };
 
-using MixerChannelMask = uint8_t; ///< Type representing a bitmask of mixer channels.
+using MixerChannelMask = uint32_t; ///< Type representing a bitmask of mixer channels (32 channels).
 
 static std::atomic<MixerChannelMask> _active_channels;
 static std::atomic<MixerChannelMask> _stop_channels;
-static MixerChannel _channels[8];
-static uint32_t _play_rate = 11025;
+static MixerChannel _channels[32];
+static uint32_t _play_rate = 44100;
 static uint32_t _max_size = UINT_MAX;
 static MxStreamCallback _music_stream = nullptr;
 static std::mutex _music_stream_mutex;

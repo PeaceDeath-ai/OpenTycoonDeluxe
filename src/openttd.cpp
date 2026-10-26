@@ -422,6 +422,9 @@ struct AfterNewGRFScan : NewGRFScanCallback {
 
 		/* Make sure _settings is filled with _settings_newgame if we switch to a game directly */
 		if (_switch_mode != SwitchMode::None) MakeNewgameSettingsLive();
+		if (_switch_mode == SwitchMode::NewGame) {
+			StartNewGameWithoutGUI(GENERATE_NEW_SEED);
+		}
 
 		if (_network_available && !connection_string.empty()) {
 			LoadIntroGame();
@@ -477,6 +480,8 @@ static std::vector<OptionData> CreateOptions()
 
 	return options;
 }
+
+static void MakeNewGame(bool from_heightmap, bool reset_settings);
 
 /**
  * Main entry point for this lovely game.

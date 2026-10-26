@@ -455,6 +455,9 @@ if(WIN32)
         psapi
         winhttp
         bcrypt
+        d3d12
+        dxgi
+        d3dcompiler
     )
 endif()
 

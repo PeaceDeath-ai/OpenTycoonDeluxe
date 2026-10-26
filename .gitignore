@@ -6,3 +6,11 @@ docs/gamedocs/*
 docs/source/*
 /out
 /vcpkg_installed
+*.log
+screenshots/
+*.tmp
+*.py
+click_new_game.py
+post_click.py
+send_key.py
+test_fs.ps1

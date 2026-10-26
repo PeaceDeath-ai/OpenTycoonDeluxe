@@ -275,6 +275,16 @@ struct SelectGameWindow : public Window {
 		if (changed) this->ReInit(0, 0, this->flags.Test(WindowFlag::Centred));
 	}
 
+	EventState OnKeyPress(char32_t, uint16_t keycode) override
+	{
+		if (keycode == WKC_RETURN || keycode == WKC_NUM_ENTER || keycode == 'N' || keycode == 'n') {
+			_is_network_server = false;
+			StartNewGameWithoutGUI(GENERATE_NEW_SEED);
+			return EventState::Handled;
+		}
+		return EventState::NotHandled;
+	}
+
 	void OnClick([[maybe_unused]] Point pt, WidgetID widget, [[maybe_unused]] int click_count) override
 	{
 		switch (widget) {

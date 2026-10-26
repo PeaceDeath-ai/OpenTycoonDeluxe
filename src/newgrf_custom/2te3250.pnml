@@ -1,0 +1,61 @@
+// 2te3250
+
+#define IMAGEFILE  "src/diesel/2te3250.png"
+purchase_sprites_with_icon(_2te3250, 18, 0, diesel)
+diesel2_sprites(13, _2te3250,  32,   40)
+#undef IMAGEFILE
+engine_direction_template(_2te3250, _2te3250)
+long_vehicle(_2te3250)
+
+engine_diesel_1r_effect(_2te3250_create_effect_sprites, 4, 1, 12)
+engine_direction_template(_2te3250_create_effect, _2te3250)
+engine_speed(_2te3250, 120)
+engine_penalise_speed(_2te3250, 2)
+
+switch (FEAT_TRAINS, SELF, _2te3250_running_cost_factor,
+  [ STORE_TEMP(561, 0),  // Моторы
+    STORE_TEMP(79, 1),   // Бригада
+    STORE_TEMP(197, 2),  // Износ
+    STORE_TEMP(0, 3),    // Сопровождение
+    STORE_TEMP(138, 4),  // ТО
+    STORE_TEMP(10, 5),   // Сертификация
+
+    STORE_TEMP(120, 6),            // Скорость
+    STORE_TEMP(150, 7),            // Тара
+    STORE_TEMP(LOAD_TEMP(7), 8)])  // Максимальная масса
+{ all_running_cost_factor; }       // 985
+
+hint_engine(_2te3250,
+  STR_PURCHASE_HINT_ENGINE_TYPE_FREIGHT_DIESEL,
+  STR_PURCHASE_HINT_SECTIONS_1_2,
+  2014, 2015,
+  string(STR_PURCHASE_HINT_FACTORY_CATERPILLAR_EMD))
+
+item (FEAT_TRAINS, _2te3250, 729) {
+  property {
+    name: string(STR_NAME_2TE3250);
+    vehicle_dates(2014, 2015, 30, 10, 8, 2 * 107)
+    vehicle_cargo()
+    vehicle_diesel(3250, 150, 660, )
+  }
+  graphics {
+         additional_text: _2te3250_additional_text;
+        articulated_part: articulated_part_dummy5;
+    bitmask_vehicle_info: _2te3250_bitmask_vehicle_info;
+        can_attach_wagon: any_can_attach_wagon_diesel;
+          cargo_capacity: return 0;
+          colour_mapping: any_cc_colour;
+             cost_factor: return get_CF_in_cb(2 * 107);
+           create_effect: _2te3250_create_effect_sprites_start;
+                 default: _2te3250_sprites;
+                purchase: _2te3250_purchase_sprites;
+          purchase_speed: return 120;
+     running_cost_factor: _2te3250_running_cost_factor;
+                   speed: _2te3250_speed;
+              start_stop: any_start_stop_diesel;
+  }
+}
+
+long_name_template(_2te3250, STR_LONGNAME_2TE3250)
+models_default_cargo_template_cargo(_2te3250)
+allow_diesel(_2te3250)

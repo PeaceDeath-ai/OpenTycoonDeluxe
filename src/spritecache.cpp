@@ -24,8 +24,8 @@
 
 #include "safeguards.h"
 
-/** Default of 4MB spritecache. */
-uint _sprite_cache_size = 4;
+/** Default of 256MB spritecache. */
+uint _sprite_cache_size = 256;
 
 
 static std::vector<SpriteCache> _spritecache;

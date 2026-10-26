@@ -30,6 +30,8 @@ if(NOT OPTION_DEDICATED)
     add_files(
         win32_v.cpp
         win32_v.h
+        win32_dx12.cpp
+        win32_dx12.h
         CONDITION WIN32
     )
 endif()

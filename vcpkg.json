@@ -3,7 +3,7 @@
   "dependencies": [
     {
       "name": "breakpad",
-      "platform": "!(windows & arm)"
+      "platform": "!windows"
     },
     {
       "name": "curl",
@@ -56,5 +56,5 @@
       "name": "zlib"
     }
   ],
-  "builtin-baseline": "f3e10653cc27d62a37a3763cd84b38bca07c6075"
+  "builtin-baseline": "ee6a47dac031930715bea2e6dfb9ad60caaa5d83"
 }

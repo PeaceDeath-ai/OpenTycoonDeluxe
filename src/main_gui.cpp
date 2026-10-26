@@ -156,17 +156,8 @@ void FixTitleGameZoom(int zoom_adjust)
 
 	Viewport &vp = *GetMainWindow()->viewport;
 
-	/* Adjust the zoom in/out.
-	 * Can't simply add, since operator+ is not defined on the ZoomLevel type. */
-	vp.zoom = _gui_zoom;
-	while (zoom_adjust < 0 && vp.zoom != _settings_client.gui.zoom_min) {
-		vp.zoom--;
-		zoom_adjust++;
-	}
-	while (zoom_adjust > 0 && vp.zoom != _settings_client.gui.zoom_max) {
-		vp.zoom++;
-		zoom_adjust--;
-	}
+	/* Force HighDef 4x Extra-Zoom for pristine isometric visual fidelity */
+	vp.zoom = ZoomLevel::In4x;
 
 	vp.virtual_width = ScaleByZoom(vp.width, vp.zoom);
 	vp.virtual_height = ScaleByZoom(vp.height, vp.zoom);
@@ -562,7 +553,9 @@ void SetupColoursAndInitialWindow()
 	switch (_game_mode) {
 		default: NOT_REACHED();
 		case GameMode::Menu:
-			ShowSelectGameWindow();
+			if (_switch_mode != SwitchMode::NewGame) {
+				ShowSelectGameWindow();
+			}
 			break;
 
 		case GameMode::Normal:
