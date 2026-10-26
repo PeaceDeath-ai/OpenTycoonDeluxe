@@ -1119,7 +1119,10 @@ void GenerateTerrainPerlin()
 
 	int max_height = H2I(TGPGetMaxHeight());
 
-	/* Transfer height map into OTTD map */
+	/* Transfer height map into OTTD map (multithreaded across rows) */
+#if defined(_OPENMP)
+	#pragma omp parallel for schedule(static)
+#endif
 	for (int y = 0; y < _height_map.size_y; y++) {
 		for (int x = 0; x < _height_map.size_x; x++) {
 			TgenSetTileHeight(TileXY(x, y), Clamp(H2I(_height_map.height(x, y)), 0, max_height));
