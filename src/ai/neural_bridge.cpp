@@ -78,27 +78,34 @@ NeuralDecision NeuralBridge::EvaluateLocalNeuralHeuristic(CompanyID company, Com
 	bool is_passenger_choice = true;
 	size_t best_idx = 0;
 
-	// Weight modifiers by personality archetype
+	// Pragmatic Soft-Biases by personality archetype:
+	// All companies have full access to all transport types. No one is restricted to a single niche,
+	// ensuring early-game survival on lucrative freight while retaining personality flavor.
 	float pass_weight = 1.0f;
 	float freight_weight = 1.0f;
 
 	switch (personality) {
 		case CompanyPersonality::PassengerExpress:
-			pass_weight = 1.8f;
-			freight_weight = 0.5f;
+			pass_weight = 1.25f;
+			freight_weight = 0.95f;
 			break;
 		case CompanyPersonality::HeavyFreight:
-			pass_weight = 0.4f;
-			freight_weight = 1.9f;
+			pass_weight = 0.90f;
+			freight_weight = 1.30f;
 			break;
 		case CompanyPersonality::AggressiveRaider:
-			pass_weight = 1.4f;
-			freight_weight = 1.2f;
+			pass_weight = 1.15f;
+			freight_weight = 1.15f;
 			break;
 		case CompanyPersonality::RegionalMixed:
-			pass_weight = 1.0f;
-			freight_weight = 1.0f;
+			pass_weight = 1.05f;
+			freight_weight = 1.05f;
 			break;
+	}
+
+	// Early-game survival boost: when cash reserves or towns are modest, prioritize high-yield raw freight
+	if (c->money < 400000) {
+		freight_weight *= 1.40f;
 	}
 
 	// 1. Evaluate Passenger options factoring in Taboo negative memory penalties
