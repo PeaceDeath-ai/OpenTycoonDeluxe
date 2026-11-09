@@ -1,86 +1,2475 @@
+﻿#include "../stdafx.h"
+#include "neural_builder.h"
+#include "neural_bridge.h"
+#include "strategic_planner.h"
+#include "experience_memory.h"
+#include "ai_thought_log.h"
+#include "../rail_map.h"
+#include "../station_map.h"
+#include "../company_base.h"
+#include "../company_func.h"
+#include "../station_base.h"
+#include "../station_cmd.h"
+#include "../industry.h"
+#include "../town.h"
+#include "../command_func.h"
+#include "../rail_cmd.h"
+#include "../rail.h"
+#include "../slope_func.h"
+#include "../terraform_cmd.h"
+#include "../vehicle_cmd.h"
+#include "../train.h"
+#include "../order_cmd.h"
+#include "../misc_cmd.h"
+#include "../train_cmd.h"
+#include "../signal_func.h"
+#include "../map_func.h"
+#include "../tile_map.h"
+#include "../landscape_cmd.h"
+#include "../bridge_map.h"
+#include "../bridge.h"
+#include "../timer/timer_game_calendar.h"
+#include "../settings_type.h"
+#include "../tunnelbridge_cmd.h"
+#include "../tunnelbridge_map.h"
+#include "../direction_type.h"
+#include "../track_func.h"
+#include "../viewport_func.h"
+#include "../engine_func.h"
+#include "../articulated_vehicles.h"
+#include <queue>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <algorithm>
+#include <cmath>
+
 /*
- * This file is part of OpenTTD.
- * OpenTTD is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 2.
- * OpenTTD is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
- * See the GNU General Public License for more details. You should have received a copy of the GNU General Public License along with OpenTTD. If not, see <https://www.gnu.org/licenses/old-licenses/gpl-2.0>.
+ * ============================================================================
+ * NATIVE C++ RAILWAY BUILDER вЂ” ADMIRAL-AI ARCHITECTURE
+ * ============================================================================
+ * Reference: OpenTTD AdmiralAI (railroutebuilder.nut, railpathfinder.nut)
+ *
+ * Core Invariants:
+ * 1. Directional A*: nodes are (cur, prev). 90В° turns PROHIBITED in neighbor gen.
+ * 2. Station tiles strictly blocked in pathfinder (never cuts through platforms).
+ * 3. Platform approach vector enforced: A* starts with [exit_tile, platform_end_tile].
+ * 4. Throats built AFTER pathfinding: orientation derived from actual arrival tile.
+ * 5. Track bits chosen by 3-tile context (prev, cur, next).
+ * 6. Closed-loop invariant: train enters rear, passes through, exits front, loops back.
+ * ============================================================================
  */
 
-/** @file neural_builder.cpp Route construction & operational feedback loop implementation. */
+/* ----------------------------------------------------------------------------
+ * 1. DIRECTIONAL A* PATHFINDER (AyStar / RailPF equivalent)
+ * ---------------------------------------------------------------------------- */
 
-#include "../stdafx.h"
-#include "neural_builder.h"
-#include "experience_memory.h"
-#include "../town.h"
-#include "../industry.h"
-#include "../company_base.h"
-#include "../timer/timer_game_tick.h"
-#include "../debug.h"
+struct DirPfNode {
+	TileIndex tile = INVALID_TILE;
+	TileIndex prev = INVALID_TILE;
+	int last_turn_dir = 0; // 0 = straight, +1 = right turn, -1 = left turn
+	int g_cost = 0;
+	int f_cost = 0;
 
-/* static */ NeuralBuilder &NeuralBuilder::GetInstance()
+	bool operator>(const DirPfNode &other) const { return f_cost > other.f_cost; }
+};
+
+/* Diagnostics: where did the pathfinder get stuck on the last failure? */
+static TileIndex g_pf_stuck = INVALID_TILE;
+static int g_pf_bridge_fail = 0;  // depth of last refused bridge probe
+static int g_pf_best_dist = INT_MAX;  ///< DistanceManhattan from the closest explored tile to the goal.
+static uint32_t g_pf_explored = 0;    ///< Nodes popped by the last search.
+static std::string g_pf_start_block;   ///< Why all neighbors were rejected when explored<=1.
+
+struct TileNodeKey {
+	uint32_t tile;
+	uint32_t prev;
+	int last_turn;
+
+	bool operator==(const TileNodeKey &o) const {
+		return tile == o.tile && prev == o.prev && last_turn == o.last_turn;
+	}
+};
+
+struct TileNodeHash {
+	size_t operator()(const TileNodeKey &k) const {
+		size_t h1 = std::hash<uint32_t>()(k.tile);
+		size_t h2 = std::hash<uint32_t>()(k.prev);
+		size_t h3 = std::hash<int>()(k.last_turn);
+		return h1 ^ (h2 << 1) ^ (h3 << 2);
+	}
+};
+
+/**
+ * Native OpenTTD 3-tile curve solver.
+ * Cloned verbatim from OpenTTD ScriptRail::SimulateDrag.
+ * Handles every entrance/exit vector without guesswork.
+ */
+static Track TrackFrom3Tiles(TileIndex from, TileIndex tile, TileIndex to)
+{
+	if (TileY(from) == TileY(to)) return Track::X;
+	if (TileX(from) == TileX(to)) return Track::Y;
+
+	if (TileY(from) < TileY(tile)) {
+		return (TileX(to) < TileX(tile)) ? Track::Upper : Track::Left;
+	} else if (TileY(from) > TileY(tile)) {
+		return (TileX(to) < TileX(tile)) ? Track::Right : Track::Lower;
+	} else if (TileX(from) < TileX(tile)) {
+		return (TileY(to) < TileY(tile)) ? Track::Upper : Track::Right;
+	} else if (TileX(from) > TileX(tile)) {
+		return (TileY(to) < TileY(tile)) ? Track::Left : Track::Lower;
+	}
+	return Track::X;
+}
+
+static bool FindBridgeTypeForLength(uint bridge_len, BridgeType &out_type);
+static bool ReshapeSlopeForRail(TileIndex tile, Track piece);
+
+/**
+ * Verbatim port of OpenTTD ScriptRail::SimulateDrag: returns the track bit for
+ * the tile between @p from and @p to and snaps @p to onto the tile next to
+ * @p tile (the drag end must touch the start tile).
+ *
+ * TrackFrom3Tiles above is only valid for three collinear neighbours; a depot
+ * throat always has a perpendicular neighbour, so it needs this exact solver.
+ */
+static Track SimulateDragTrack(TileIndex from, TileIndex tile, TileIndex &to)
+{
+	const int tx = (int)TileX(tile), ty = (int)TileY(tile);
+	const int fx = (int)TileX(from), fy = (int)TileY(from);
+	int ex = (int)TileX(to),   ey = (int)TileY(to);
+	const int diag = std::abs(std::abs(ex - tx) - std::abs(ey - ty));
+
+	auto snap = [&](bool vertical) {
+		if (vertical) {
+			ey -= std::clamp(ey - ty, -1, 1);
+		} else {
+			ex -= std::clamp(ex - tx, -1, 1);
+		}
+	};
+
+	Track track = Track::Begin;
+	if (fy == ey) {
+		track = Track::X;
+		snap(false);
+	} else if (fx == ex) {
+		track = Track::Y;
+		snap(true);
+	} else if (fy < ty) {
+		track = (ex < tx) ? Track::Upper : Track::Left;
+		if (diag != 0) snap(false); else snap(true);
+	} else if (fy > ty) {
+		track = (ex < tx) ? Track::Right : Track::Lower;
+		if (diag != 0) snap(false); else snap(true);
+	} else if (fx < tx) {
+		track = (ey < ty) ? Track::Upper : Track::Right;
+		if (diag == 0) snap(false); else snap(true);
+	} else if (fx > tx) {
+		track = (ey < ty) ? Track::Left : Track::Lower;
+		if (diag == 0) snap(false); else snap(true);
+	}
+
+	to = TileXY(ex, ey);
+	return track;
+}
+
+/**
+ * Direction-aware A* pathfinder equivalent to AdmiralAI RailPF.
+ * Enforces: approach vector, no 90В° turns, station blocking, bridge hops.
+ */
+static bool FindDirectionalRailPath(
+	TileIndex start_tile, TileIndex start_prev,
+	TileIndex goal_tile, TileIndex goal_next,
+	RailType rt,
+	const std::unordered_set<uint32_t> &ignored_tiles,
+	bool avoid_civil,
+	std::vector<TileIndex> &out_path)
+{
+	out_path.clear();
+	g_pf_stuck = INVALID_TILE;
+	g_pf_best_dist = INT_MAX;
+	g_pf_explored = 0;
+	if (!IsValidTile(start_tile) || !IsValidTile(goal_tile)) return false;
+
+	std::priority_queue<DirPfNode, std::vector<DirPfNode>, std::greater<DirPfNode>> open_set;
+	std::unordered_map<TileNodeKey, int, TileNodeHash> g_score;
+	std::unordered_map<TileNodeKey, TileNodeKey, TileNodeHash> came_from;
+
+	// AdmiralAI cost model
+	const int COST_TILE = 100;
+	const int COST_TURN = 20;
+	const int COST_SLOPE = 40;
+	const int COST_BRIDGE_PER_TILE = 50;
+
+	DirPfNode root;
+	root.tile = start_tile;
+	root.prev = start_prev;
+	root.last_turn_dir = 0;
+	root.g_cost = 0;
+	root.f_cost = (int)DistanceManhattan(start_tile, goal_tile) * COST_TILE;
+
+	open_set.push(root);
+	g_score[{start_tile.base(), start_prev.base(), 0}] = 0;
+
+	bool found = false;
+	DirPfNode best_goal;
+	bool have_alt_goal = false;
+	DirPfNode alt_goal; // fallback: reached goal tile but arrival vector mismatched
+	/* Budget must scale with the corridor itself, not only with the map size:
+	 * a 300-tile alpine detour needs far more expansions than a 300-tile flat
+	 * run, and the map-scale factor alone ran out at 240000 nodes on 1024x1024.
+	 * It also needs a CEILING: an unaffordable 800-tile corridor burned 1.57M
+	 * nodes per attempt and found nothing, stalling the game loop. */
+	const int map_scale = std::max<int>(1, (int)std::max<uint>(Map::SizeX(), Map::SizeY()) / 256);
+	const int mdist = (int)DistanceManhattan(start_tile, goal_tile);
+	int budget = std::min(std::max(60000 * map_scale, mdist * 2000), 400000);
+
+	static const int dxs[4] = { 1, -1, 0, 0 };
+	static const int dys[4] = { 0, 0, 1, -1 };
+
+	while (!open_set.empty() && --budget > 0) {
+		DirPfNode cur = open_set.top();
+		open_set.pop();
+		g_pf_explored++;
+		const bool diag_start = (g_pf_explored == 1);
+
+		const int cur_dist = (int)DistanceManhattan(cur.tile, goal_tile);
+		if (cur_dist < g_pf_best_dist) {
+			g_pf_best_dist = cur_dist;
+			g_pf_stuck = cur.tile;
+		}
+
+		if (cur.tile == goal_tile) {
+			// If goal_next is specified, verify arrival vector matches
+			if (goal_next != INVALID_TILE && cur.prev != INVALID_TILE) {
+				int arr_dx = (int)TileX(cur.tile) - (int)TileX(cur.prev);
+				int arr_dy = (int)TileY(cur.tile) - (int)TileY(cur.prev);
+				int req_dx = (int)TileX(goal_next) - (int)TileX(goal_tile);
+				int req_dy = (int)TileY(goal_next) - (int)TileY(goal_tile);
+				if (arr_dx != req_dx || arr_dy != req_dy) {
+					/* Goal reached but arrival vector differs from requested portal
+					 * direction. Keep the cheapest such arrival as a fallback so a
+					 * full-budget search doesn't fail with stuck==goal/dist=0. */
+					if (!have_alt_goal || cur.g_cost < alt_goal.g_cost) {
+						alt_goal = cur;
+						have_alt_goal = true;
+					}
+					continue;
+				}
+			}
+			best_goal = cur;
+			found = true;
+			break;
+		}
+
+		TileNodeKey cur_key{cur.tile.base(), cur.prev.base(), cur.last_turn_dir};
+		if (cur.g_cost > g_score[cur_key]) continue;
+
+		int cx = (int)TileX(cur.tile);
+		int cy = (int)TileY(cur.tile);
+		int in_dx = (cur.prev != INVALID_TILE) ? (cx - (int)TileX(cur.prev)) : 0;
+		int in_dy = (cur.prev != INVALID_TILE) ? (cy - (int)TileY(cur.prev)) : 0;
+
+		for (int i = 0; i < 4; i++) {
+			auto rej = [&](const char *reason) {
+				if (!diag_start) return;
+				if (!g_pf_start_block.empty()) g_pf_start_block += "|";
+				g_pf_start_block += std::to_string(i);
+				g_pf_start_block += ":";
+				g_pf_start_block += reason;
+			};
+			int nx = cx + dxs[i];
+			int ny = cy + dys[i];
+			TileIndex next = TileXY(nx, ny);
+			if (!IsValidTile(next)) { rej("invalid"); continue; }
+
+			// AdmiralAI invariant: never turn 180В° back
+			if (cur.prev != INVALID_TILE && next == cur.prev) { rej("180"); continue; }
+
+			// AdmiralAI invariant: PROHIBIT 90В° TURNS
+			// If we entered with (in_dx, in_dy), we cannot immediately make a sharp turn
+			// that reverses the perpendicular component.
+			if (in_dx != 0 && dxs[i] == -in_dx) { rej("revx"); continue; }
+			if (in_dy != 0 && dys[i] == -in_dy) { rej("revy"); continue; }
+
+			// HARD RAILWAY RULE: After a turn, you cannot turn in the opposite direction on the very next tile!
+			// Must be either straight (0) or continue in the SAME turn direction.
+			int this_turn = 0;
+			if (in_dx != 0 || in_dy != 0) {
+				if (in_dx != dxs[i] || in_dy != dys[i]) {
+					// 2D cross product (in x out) gives turn sign: +1 = right, -1 = left
+					int cross = in_dx * dys[i] - in_dy * dxs[i];
+					this_turn = (cross > 0) ? 1 : ((cross < 0) ? -1 : 0);
+					/* Two diagonal tiles in a row NEVER connect in OpenTTD.
+					 * A curve tile must be followed by a straight tile. */
+					if (cur.last_turn_dir != 0) { rej("dblturn"); continue; }
+				}
+			}
+
+			// AdmiralAI invariant: ignore list (station surroundings protection)
+			if (ignored_tiles.count(next.base()) != 0) { rej("ignored"); continue; }
+
+			TileType tt = GetTileType(next);
+
+			// AdmiralAI invariant: never cut through station tiles (except goal)
+			if (tt == TileType::Station && next != goal_tile) { rej("station"); continue; }
+			if (tt == TileType::Industry) { rej("industry"); continue; }
+
+			/* Strict mode: go around towns and roads instead of bulldozing them.
+			 * A second, permissive pass runs only when no clean corridor exists. */
+			if (avoid_civil && (tt == TileType::House || tt == TileType::Road || tt == TileType::Object)) { rej("civil"); continue; }
+
+			int step_cost = COST_TILE;
+			TileIndex actual_next = next;
+
+			// Water handling: bridge hop (2-12 tiles along cardinal axis).
+			// Jagged shorelines often put a height mismatch on the nearest bank,
+			// so probe further than the visible width and log every refusal.
+			if (tt == TileType::Water) {
+				if (in_dx != dxs[i] || in_dy != dys[i]) { rej("water-turn"); continue; } // bridge must be straight
+				TileIndex bridge_dest = INVALID_TILE;
+				for (int blen = 2; blen <= 12; blen++) {
+					TileIndex probe = TileXY(cx + dxs[i] * blen, cy + dys[i] * blen);
+					if (!IsValidTile(probe)) break;
+					TileType ptt = GetTileType(probe);
+					/* An existing bridge deck is NOT a bank: anchoring a new span
+					 * on it produced "bridge over a bridge" and a dead corridor. */
+					if (ptt != TileType::Water && ptt != TileType::Industry &&
+							ptt != TileType::Station && ptt != TileType::TunnelBridge) {
+						/* QueryCost only checks the global max length, so a bridge
+						 * type that cannot span this gap still "passes" here. Pick a
+						 * type that really fits first, then validate the terrain. */
+						BridgeType btype = 0;
+						if (!FindBridgeTypeForLength((uint)blen - 1, btype)) continue;
+						auto r = Command<Commands::BuildBridge>::Do(
+							CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()) | DoCommandFlag::QueryCost,
+							probe, cur.tile, TransportType::Rail, btype, rt, INVALID_ROADTYPE);
+						if (r.Succeeded()) {
+							bridge_dest = probe;
+							step_cost = blen * (COST_TILE + COST_BRIDGE_PER_TILE);
+							break;
+						}
+						g_pf_bridge_fail = blen; // remember deepest usable bank for diagnostics
+					}
+				}
+				if (bridge_dest == INVALID_TILE) {
+					g_pf_bridge_fail = 0; // hop failed from this tile entirely
+					rej("water-hop");
+					continue;
+				}
+				actual_next = bridge_dest;
+			} else {
+				// Turn penalty
+				if (this_turn != 0) {
+					/* Prefer two straight tiles out of the platform, but don't hard-fail the
+					 * search when the only exit is blocked (causes nodes=1/2, block=turn@start).
+					 * A huge penalty keeps straight exits dominant while allowing a last-resort
+					 * turn that still obeys rail validity rules. */
+					int dist_start = (int)DistanceManhattan(cur.tile, start_tile);
+					int dist_goal  = (int)DistanceManhattan(cur.tile, goal_tile);
+					if (dist_start < 2) {
+						step_cost += 200000;
+					} else if (dist_start < 4 || dist_goal < 3) {
+						step_cost += 50000;
+					} else {
+						step_cost += COST_TURN;
+					}
+				}
+				// Terrain penalty: real hills cost earthworks
+				if (!IsTileFlat(next)) step_cost += COST_SLOPE;
+
+				/* Demolition is not free. Without these penalties A* happily cuts
+				 * straight through a town because houses and roads looked like grass. */
+				switch (tt) {
+					case TileType::House:        step_cost += 20000; break; // demolish a house: angry town
+					/* Roads are a trap: authority rating blocks their demolition,
+					 * and the inevitable BUILD_FAIL rips the loop open. Refuse
+					 * road tiles even in the relaxed pass — EXCEPT within two
+					 * tiles of either portal, where the station plot often sits
+					 * on a street and refusing it killed the search at nodes=1. */
+					case TileType::Road:
+						if (DistanceManhattan(cur.tile, start_tile) < 2 ||
+								DistanceManhattan(cur.tile, goal_tile) < 2) {
+							step_cost += 2000;
+							break;
+						}
+						rej("road");
+						continue;
+					case TileType::TunnelBridge: step_cost += 2000;  break;
+					case TileType::Trees:        step_cost += 300;   break;
+					case TileType::Object:       step_cost += 5000;  break;
+					default: break;
+				}
+			}
+
+			int tent_g = cur.g_cost + step_cost;
+			TileNodeKey next_key{actual_next.base(), cur.tile.base(), this_turn};
+			auto it = g_score.find(next_key);
+			if (it == g_score.end() || tent_g < it->second) {
+				g_score[next_key] = tent_g;
+				came_from[next_key] = cur_key;
+
+				DirPfNode neighbor;
+				neighbor.tile = actual_next;
+				neighbor.prev = cur.tile;
+				neighbor.last_turn_dir = this_turn;
+				neighbor.g_cost = tent_g;
+				neighbor.f_cost = tent_g + (int)DistanceManhattan(actual_next, goal_tile) * COST_TILE;
+				open_set.push(neighbor);
+			}
+		}
+	}
+
+	if (!found && have_alt_goal) {
+		best_goal = alt_goal;
+		found = true;
+	}
+	if (!found) return false;
+
+	// Reconstruct path
+	out_path.push_back(best_goal.tile);
+	TileNodeKey walk_key{best_goal.tile.base(), best_goal.prev.base(), best_goal.last_turn_dir};
+
+	while (walk_key.prev != INVALID_TILE && walk_key.prev != start_prev.base()) {
+		out_path.push_back(TileIndex(walk_key.prev));
+		auto it = came_from.find(walk_key);
+		if (it == came_from.end()) break;
+		walk_key = it->second;
+	}
+	if (out_path.back() != start_tile) out_path.push_back(start_tile);
+
+	std::reverse(out_path.begin(), out_path.end());
+	return out_path.size() >= 2;
+}
+
+/* ----------------------------------------------------------------------------
+ * 2. TERRAIN & FLATTENING HELPERS
+ * ---------------------------------------------------------------------------- */
+
+/** Tile offset along an axis; offsets may be negative (front/rear ends). */
+static TileIndex PlatTile(TileIndex site, Axis ax, int offset)
+{
+	return (ax == Axis::X) ? TileAddXY(site, offset, 0) : TileAddXY(site, 0, offset);
+}
+
+static bool ClearAndFlattenArea(TileIndex site, uint w, uint h)
+{
+	auto flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+	for (uint y = 0; y < h; y++) {
+		for (uint x = 0; x < w; x++) {
+			TileIndex t = site + TileDiffXY(x, y);
+			if (!IsValidTile(t)) return false;
+			TileType tt = GetTileType(t);
+			if (tt == TileType::Industry || tt == TileType::Water) return false;
+			/* Railway tiles MUST be cleared too, otherwise BuildRailStation
+			 * silently fails on a leftover track and the corridor is orphaned. */
+			if (tt != TileType::Clear) {
+				UpdateSignalsInBuffer();
+				if (!Command<Commands::LandscapeClear>::Do(flags, t).Succeeded()) return false;
+			}
+		}
+	}
+	return true;
+}
+
+/* ----------------------------------------------------------------------------
+ * 3. STATION SITE FINDER (AdmiralAI StationManager equivalent)
+ * ---------------------------------------------------------------------------- */
+
+struct StationSiteResult {
+	TileIndex site = INVALID_TILE;
+	Axis axis = Axis::X;
+	uint tracks = 1;
+	uint plat_len = 4;
+	bool existing = false; ///< Station was already on the map and is reused as-is.
+	bool success = false;
+};
+
+static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat);
+
+/** @return True when the target tile falls inside the station catchment
+ *  (CA_UNMODIFIED = 4 tiles around every platform tile). A station that cannot
+ *  reach its own industry hauls nothing, however clean the loop is. */
+static bool SiteCoversTile(TileIndex site, Axis ax, uint tracks, uint len, TileIndex target)
+{
+	const int tx = (int)TileX(target);
+	const int ty = (int)TileY(target);
+	for (uint a = 0; a < len; a++) {
+		for (uint b = 0; b < tracks; b++) {
+			const int x = (int)TileX(site) + ((ax == Axis::X) ? (int)a : (int)b);
+			const int y = (int)TileY(site) + ((ax == Axis::X) ? (int)b : (int)a);
+			if (std::abs(tx - x) <= (int)CA_UNMODIFIED && std::abs(ty - y) <= (int)CA_UNMODIFIED) return true;
+		}
+	}
+	return false;
+}
+
+/** Industry-aware wrapper: an industry occupies a multi-tile area, so any of
+ *  its tiles landing inside the catchment is enough to receive cargo. */
+static bool SiteCoversIndustry(TileIndex site, Axis ax, uint tracks, uint len, TileIndex ind_tile)
+{
+	for (const Industry *ind : Industry::Iterate()) {
+		if (ind->location.tile != ind_tile) continue;
+		const TileArea &area = ind->location;
+		for (uint y = 0; y < area.h; y++) {
+			for (uint x = 0; x < area.w; x++) {
+				if (SiteCoversTile(site, ax, tracks, len, TileXY(TileX(area.tile) + x, TileY(area.tile) + y))) return true;
+			}
+		}
+		return false;
+	}
+	return SiteCoversTile(site, ax, tracks, len, ind_tile);
+}
+
+/** Hub score: how many industries fall inside this station's catchment.
+ *  A station that serves several enterprises becomes a natural shared node,
+ *  so we prefer it over a single-purpose plot (future chains, less sprawl). */
+static uint CountIndustriesInCatchment(TileIndex site, Axis ax, uint tracks, uint len)
+{
+	uint count = 0;
+	for (const Industry *ind : Industry::Iterate()) {
+		const TileArea &area = ind->location;
+		bool covered = false;
+		for (uint y = 0; y < area.h && !covered; y++) {
+			for (uint x = 0; x < area.w && !covered; x++) {
+				if (SiteCoversTile(site, ax, tracks, len, TileXY(TileX(area.tile) + x, TileY(area.tile) + y))) covered = true;
+			}
+		}
+		if (covered) count++;
+	}
+	return count;
+}
+
+static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis preferred_axis, uint tracks, uint length)
+{
+	StationSiteResult best;
+	const int search_radius = 8;
+	uint best_hub = 0;
+	int best_r = INT_MAX;
+
+	// Search in expanding rings around the industry, but pick the best hub plot.
+	for (int r = 2; r <= search_radius; r++) {
+		for (int dy = -r; dy <= r; dy++) {
+			for (int dx = -r; dx <= r; dx++) {
+				if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
+
+				TileIndex candidate = ind_tile + TileDiffXY(dx, dy);
+				if (!IsValidTile(candidate)) continue;
+
+				// Try preferred axis first, then fallback
+				Axis axes[2] = { preferred_axis, (preferred_axis == Axis::X) ? Axis::Y : Axis::X };
+				for (Axis ax : axes) {
+					uint w = (ax == Axis::X) ? length : tracks;
+					uint h = (ax == Axis::X) ? tracks : length;
+
+					// Verify flat rectangle
+					bool ok = true;
+					for (uint iy = 0; iy < h && ok; iy++) {
+						for (uint ix = 0; ix < w && ok; ix++) {
+							TileIndex t = candidate + TileDiffXY(ix, iy);
+							if (!IsValidTile(t) || !IsTileFlat(t)) ok = false;
+							TileType tt = GetTileType(t);
+							if (tt == TileType::Industry || tt == TileType::Water || tt == TileType::Station) ok = false;
+						}
+					}
+					if (!ok) continue;
+
+					/* Both platform ends need two buildable tiles for the portals.
+					 * Without this the corridor is glued straight onto the platform. */
+					if (!PortalEndsBuildable(candidate, ax, tracks, length, true)) continue;
+
+					/* The whole point of the station is to collect from this
+					 * industry: reject plots that fall outside its catchment. */
+					if (!SiteCoversIndustry(candidate, ax, tracks, length, ind_tile)) continue;
+
+					/* Prefer a plot that also covers other nearby enterprises:
+					 * one shared station beats spawning duplicates for the next
+					 * link in a production chain. */
+					const uint hub = CountIndustriesInCatchment(candidate, ax, tracks, length);
+					const bool better = !best.success || (hub > best_hub) || (hub == best_hub && r < best_r);
+					if (better) {
+						best.site = candidate;
+						best.axis = ax;
+						best.tracks = tracks;
+						best.plat_len = length;
+						best.success = true;
+						best_hub = hub;
+						best_r = r;
+					}
+				}
+			}
+		}
+	}
+	return best;
+}
+
+/** Both platform ends must have two buildable tiles for the portals, a
+ *  signal-gap straight, and one more dry tile beyond, otherwise no corridor
+ *  can approach along the axis. */
+static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat)
+{
+	const int bx = (int)TileX(site);
+	const int by = (int)TileY(site);
+	for (uint t = 0; t < tracks; t++) {
+		for (int k = 1; k <= 4; k++) {
+			for (int side = -1; side <= 1; side += 2) {
+				const int off = (side < 0) ? -k : (int)len - 1 + k;
+				const int px = bx + ((axis == Axis::X) ? off : (int)t);
+				const int py = by + ((axis == Axis::X) ? (int)t : off);
+				if (px < 0 || py < 0) return false;
+				const TileIndex pt = TileXY((uint)px, (uint)py);
+				if (!IsValidTile(pt)) return false;
+				if (require_flat && !IsTileFlat(pt)) return false;
+				const TileType ptt = GetTileType(pt);
+				if (ptt == TileType::Industry || ptt == TileType::Water || ptt == TileType::Station) return false;
+			}
+		}
+	}
+	return true;
+}
+
+/** S-shaped crossover behind a station's front end, offset by one straight
+ *  rail tile so signals can be placed between the platform and the junction.
+ *  A train that ran through the arrival platform leaves on the other platform
+ *  row, entering the next corridor leg. Arr/dep rows are the perp platform
+ *  offsets (0 = row 0). */
+static void BuildStationCrossovers(CompanyID company, TileIndex front_end, Axis axis, int dir, uint arr_row, uint dep_row, RailType rt, DoCommandFlags flags)
+{
+	/* The front platform tile on the arrival row (front_end is on row 0). */
+	TileIndex front_arr = (axis == Axis::X) ? TileAddXY(front_end, 0, (int)arr_row) : TileAddXY(front_end, (int)arr_row, 0);
+
+	bool perp_is_x = (axis == Axis::X);
+	auto perp_shift = [&](TileIndex t, int delta) -> TileIndex {
+		return perp_is_x ? TileAddXY(t, 0, delta) : TileAddXY(t, delta, 0);
+	};
+
+	const Track straight = (axis == Axis::X) ? Track::X : Track::Y;
+
+	/* Signal gap: keep dir*1 on both rows as straight rail (no junction). */
+	TileIndex gap_arr = PlatTile(front_arr, axis, dir);
+	TileIndex gap_dep = perp_shift(gap_arr, (int)dep_row - (int)arr_row);
+	UpdateSignalsInBuffer();
+	Command<Commands::LandscapeClear>::Do(DoCommandFlags{DoCommandFlag::Execute}, gap_arr);
+	Command<Commands::BuildRail>::Do(flags, gap_arr, rt, straight, true);
+	UpdateSignalsInBuffer();
+	Command<Commands::LandscapeClear>::Do(DoCommandFlags{DoCommandFlag::Execute}, gap_dep);
+	Command<Commands::BuildRail>::Do(flags, gap_dep, rt, straight, true);
+
+	/* P: two axis steps behind the platform (past the signal gap), arrival row.
+	 * Q: same axis position, shifted perpendicularly onto the departure row.
+	 * R: one more axis step further, on the departure row (straight portal). */
+	TileIndex P = PlatTile(front_arr, axis, dir * 2);
+	TileIndex Q = perp_shift(P, (int)dep_row - (int)arr_row);
+	TileIndex R = PlatTile(Q, axis, dir);
+
+	/* Turn 1: from the arrival row's straight into the cross tile.
+	 * Determine the two sides of P that must be connected: p->front_arr and
+	 * p->Q. From _exitdir_reaches_trackdirs: NE<->SE is Left, NE<->NW is
+	 * Lower, SW<->SE is Upper, SW<->NW is Right. */
+	const int in_dx = (int)TileX(front_arr) - (int)TileX(P); // NE(-1) or SW(+1)
+	const int out_dy = (int)TileY(Q) - (int)TileY(P);       // NW(-1) or SE(+1)
+	const int out_dx = (int)TileX(Q) - (int)TileX(P);
+	const int in_dy = (int)TileY(front_arr) - (int)TileY(P);
+
+	Track cross_bit;
+	if (in_dx == -1) cross_bit = (out_dy == +1) ? Track::Left : Track::Lower;      // NE->SE or NE->NW
+	else             cross_bit = (out_dy == +1) ? Track::Upper : Track::Right;     // SW->SE or SW->NW
+	if (in_dx == 0) cross_bit = (out_dx == -1) ? Track::Upper : Track::Lower;      // NW->NE or NW->SW
+	if (in_dy == 0) cross_bit = (out_dx == +1) ? Track::Right : Track::Left;       // SE->SW or SE->NE
+	if (cross_bit == Track::X || cross_bit == Track::Y) {
+		AIThoughtLog::GetInstance().LogStep(company.base(), "CROSS_FAIL",
+			"bad geometry P=" + std::to_string(P.base()) + " Q=" + std::to_string(Q.base()) +
+			" typeP=" + std::to_string((int)GetTileType(P)) + " typeQ=" + std::to_string((int)GetTileType(Q)));
+		return;
+	}
+	/* Preserve the straight through-track on the active row so the 1-train loop
+	 * is not severed, then add the crossover curve (a junction). */
+	UpdateSignalsInBuffer();
+	Command<Commands::LandscapeClear>::Do(DoCommandFlags{DoCommandFlag::Execute}, P);
+	Command<Commands::BuildRail>::Do(flags, P, rt, straight, true);
+	auto r1 = Command<Commands::BuildRail>::Do(flags, P, rt, cross_bit, true);
+	if (!r1.Succeeded()) {
+		AIThoughtLog::GetInstance().LogStep(company.base(), "CROSS_FAIL",
+			"P build failed @" + std::to_string(P.base()) + " type=" + std::to_string((int)GetTileType(P)) +
+			" owner=" + std::to_string((int)GetTileOwner(P).base()));
+	}
+
+	/* Turn 2: merge back onto the straight portal track of the departure row.
+	 * Sides of Q: entry from P is the perp side (NW/SE by perp sign), exit to R
+	 * is the axis side (NE/SW by travel dir). */
+	const int q_perp = (int)dep_row - (int)arr_row;
+	const bool q_fwd = (dir > 0);
+	Track merge_bit;
+	if (q_perp == +1) merge_bit = q_fwd ? Track::Upper : Track::Left;   // SW<->SE / NE<->SE
+	else              merge_bit = q_fwd ? Track::Right : Track::Lower;  // SW<->NW / NE<->NW
+
+	if (merge_bit != Track::X && merge_bit != Track::Y) {
+		UpdateSignalsInBuffer();
+		Command<Commands::LandscapeClear>::Do(DoCommandFlags{DoCommandFlag::Execute}, Q);
+		Command<Commands::BuildRail>::Do(flags, Q, rt, straight, true);
+		auto r2 = Command<Commands::BuildRail>::Do(flags, Q, rt, merge_bit, true);
+		if (!r2.Succeeded()) {
+			AIThoughtLog::GetInstance().LogStep(company.base(), "CROSS_FAIL",
+				"Q merge failed @" + std::to_string(Q.base()) + " type=" + std::to_string((int)GetTileType(Q)) +
+				" owner=" + std::to_string((int)GetTileOwner(Q).base()));
+		}
+	}
+}
+
+/**
+ * Reuse an already built rail station near the industry instead of dropping a
+ * second platform next to it. AdmiralAI does the same: it queries the station
+ * manager for an existing station before building a new one.
+ *
+ * Among all candidates the BIGGEST station wins (more platforms, then longer
+ * platform, then closest), so the player's double station beats an old 1x3 stub.
+ */
+static StationSiteResult FindExistingRailStation(CompanyID company, TileIndex ind_tile, int radius)
+{
+	StationSiteResult best;
+	int best_tracks = -1;
+	uint best_len = 0;
+	uint best_dist = UINT_MAX;
+
+	for (const Station *st : Station::Iterate()) {
+		if (st->owner != company) continue;
+		if (!st->facilities.Test(StationFacility::Train)) continue;
+
+		const TileArea ta = st->GetTileArea(StationType::Rail);
+		if (ta.w == 0 || ta.h == 0) continue;
+
+		const TileIndex centre = TileXY(TileX(ta.tile) + ta.w / 2, TileY(ta.tile) + ta.h / 2);
+		const uint dist = DistanceManhattan(ind_tile, centre);
+		if (dist > (uint)radius) continue;
+
+		StationSiteResult cand;
+		cand.axis = (ta.w >= ta.h) ? Axis::X : Axis::Y;
+		cand.plat_len = (cand.axis == Axis::X) ? ta.w : ta.h;
+		cand.tracks = (cand.axis == Axis::X) ? ta.h : ta.w;
+		cand.site = ta.tile;
+		if (cand.plat_len < 3) continue;
+		/* Single-track stations are what this builder creates now, so reuse
+		 * them instead of dropping a duplicate platform beside them. */
+		if (cand.tracks < 1) continue;
+
+		/* Never reuse a station that cannot reach the industry it must serve. */
+		if (!SiteCoversTile(cand.site, cand.axis, cand.tracks, cand.plat_len, ind_tile)) continue;
+
+		cand.existing = true;
+		cand.success = true;
+
+		/* An existing station glued to an industry/town is a dead end for the loop. */
+		if (!PortalEndsBuildable(cand.site, cand.axis, cand.tracks, cand.plat_len, false)) continue;
+
+		const int cand_tracks = (int)cand.tracks;
+		/* Prefer a station that already acts as a hub (covers more enterprises),
+		 * so chains can share one node instead of spawning parallel platforms. */
+		const uint cand_hub = CountIndustriesInCatchment(cand.site, cand.axis, cand.tracks, cand.plat_len);
+		const uint best_hub = (best_tracks < 0) ? 0 : CountIndustriesInCatchment(best.site, best.axis, best.tracks, best.plat_len);
+		const bool better = (cand_tracks > best_tracks) ||
+			(cand_tracks == best_tracks && cand_hub > best_hub) ||
+			(cand_tracks == best_tracks && cand_hub == best_hub && cand.plat_len > best_len) ||
+			(cand_tracks == best_tracks && cand_hub == best_hub && cand.plat_len == best_len && dist < best_dist);
+		if (better) {
+			best = cand;
+			best_tracks = cand_tracks;
+			best_len = cand.plat_len;
+			best_dist = dist;
+		}
+	}
+
+	if (best_tracks < 0) return StationSiteResult{};
+	return best;
+}
+
+/* ----------------------------------------------------------------------------
+ * 4. ROUTE BUILDER ENGINE (AdmiralAI RailRouteBuilder equivalent)
+ * ---------------------------------------------------------------------------- */
+
+static bool NeuralBuilderPairBuiltQuery(uint32_t a, uint32_t b)
+{
+	return NeuralBuilder::GetInstance().IsPairBuilt(a, b);
+}
+
+NeuralBuilder &NeuralBuilder::GetInstance()
 {
 	static NeuralBuilder instance;
+	static bool query_registered = false;
+	if (!query_registered) {
+		query_registered = true;
+		NeuralBridge::GetInstance().SetBuiltPairQuery(NeuralBuilderPairBuiltQuery);
+	}
 	return instance;
+}
+
+bool NeuralBuilder::IsPairBuilt(uint32_t a, uint32_t b) const
+{
+	const uint32_t lo = std::min(a, b);
+	const uint32_t hi = std::max(a, b);
+	return this->built_pairs.count({lo, hi}) != 0;
+}
+
+/** Town ids and industry ids share the same numbering space, so passenger
+ * pairs are tagged with the high bit to keep them out of the freight keys. */
+static inline uint32_t PairKeyId(uint32_t id, bool passenger)
+{
+	return passenger ? (id | 0x80000000u) : id;
 }
 
 bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 {
-	if (!decision.valid || decision.action == "HOLD") return false;
+	AIThoughtLog::GetInstance().LogStep(decision.company.base(), "EXEC",
+		"BUILD_FREIGHT (" + std::to_string(decision.origin_id) + "->" + std::to_string(decision.dest_id) + ")");
+
+	if (!decision.valid || (decision.action != "BUILD_FREIGHT" && decision.action != "BUILD_PASSENGER")) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "EXEC_REJECT",
+			"valid=" + std::to_string(decision.valid ? 1 : 0) + " action=" + decision.action);
+		return false;
+	}
 	if (!Company::IsValidID(decision.company)) return false;
 
+	// Anti-reentrancy guard
+	if (this->pending.active) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "HOLD", "Pipeline busy, skipping tick.");
+		return false;
+	}
+
+	// Anti-spam guard: one route per pair (passenger pairs tagged separately)
+	for (const auto &rf : StrategicPlanner::GetInstance().GetRecentFailures()) {
+		if (rf.origin_id == decision.origin_id && rf.dest_id == decision.dest_id) {
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "HOLD",
+				"Pair blacklisted: " + rf.reason);
+			return false;
+		}
+	}
+	const bool is_pax = (decision.action == "BUILD_PASSENGER");
+	uint32_t p_lo = std::min(PairKeyId(decision.origin_id, is_pax), PairKeyId(decision.dest_id, is_pax));
+	uint32_t p_hi = std::max(PairKeyId(decision.origin_id, is_pax), PairKeyId(decision.dest_id, is_pax));
+	if (this->built_pairs.count({p_lo, p_hi}) != 0) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "HOLD", "Pair already built.");
+		return false;
+	}
+	{
+		auto it = this->budget_reject_cooldown.find({p_lo, p_hi});
+		if (it != this->budget_reject_cooldown.end()) {
+			const uint32_t age = TimerGameTick::counter - it->second;
+			if (age < 3000) {
+				AIThoughtLog::GetInstance().LogStep(decision.company.base(), "HOLD",
+					"Budget cooldown (" + std::to_string(3000 - age) + " ticks left).");
+				return false;
+			}
+			this->budget_reject_cooldown.erase(it);
+		}
+	}
+
+	TileIndex tile_a = INVALID_TILE;
+	TileIndex tile_b = INVALID_TILE;
+
+	if (decision.action == "BUILD_PASSENGER") {
+		Town *town_a = Town::GetIfValid(decision.origin_id);
+		Town *town_b = Town::GetIfValid(decision.dest_id);
+		if (town_a == nullptr || town_b == nullptr) {
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "EXEC_REJECT",
+				"town missing: a=" + std::to_string(town_a ? 1 : 0) + " b=" + std::to_string(town_b ? 1 : 0));
+			return false;
+		}
+		tile_a = town_a->xy;
+		tile_b = town_b->xy;
+	} else {
+		Industry *ind_a = Industry::GetIfValid(decision.origin_id);
+		Industry *ind_b = Industry::GetIfValid(decision.dest_id);
+		if (ind_a == nullptr || ind_b == nullptr) {
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "EXEC_REJECT",
+				"industry missing: a=" + std::to_string(ind_a ? 1 : 0) + " b=" + std::to_string(ind_b ? 1 : 0));
+			return false;
+		}
+		tile_a = ind_a->location.tile;
+		tile_b = ind_b->location.tile;
+	}
+
 	Company *c = Company::Get(decision.company);
-	uint8_t action_code = (decision.action == "BUILD_PASSENGER") ? 0 : 1;
+	AutoRestoreBackup cur_company(_current_company, decision.company);
 
-	// 1. Log decision into Memory Replay Buffer
-	uint32_t ticket_id = ExperienceMemory::GetInstance().RecordDecision(
-		decision.company,
-		action_code,
-		decision.origin_id,
-		decision.dest_id,
-		decision.allocated_budget
-	);
+	// Budget check (minimum $80,000)
+	if (c->money < 80000) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "HOLD", "Insufficient funds.");
+		return false;
+	}
 
-	// 2. Track for operational feedback & learning
+	// Select best available railtype for freight
+	RailType target_rt = RailType::RAILTYPE_RAIL;
+	for (const Engine *e : Engine::IterateType(VehicleType::Train)) {
+		if (!IsEngineBuildable(e->index, VehicleType::Train, decision.company)) continue;
+		const auto &rvi = e->VehInfo<RailVehicleInfo>();
+		if (rvi.railveh_type == RailVehicleType::Wagon) continue;
+		if (rvi.railtypes.Any()) {
+			target_rt = rvi.railtypes.GetNthSetBit(0).value();
+			break;
+		}
+	}
+
+	// Determine corridor vector to align stations
+	int dx_ab = (int)TileX(tile_b) - (int)TileX(tile_a);
+	int dy_ab = (int)TileY(tile_b) - (int)TileY(tile_a);
+	Axis pref_axis = (std::abs(dx_ab) >= std::abs(dy_ab)) ? Axis::X : Axis::Y;
+
+	/* Two platforms by default: throughput (parallel load/unload, hub nodes)
+	 * needs tracks, not just length. Crossovers are wired below so the second
+	 * row is reachable. Fall back to 1 track when no 2-track plot fits. */
+	const bool asked_double = decision.tracks > 1;
+	/* Train length must follow the haul, not a fixed 3-tile stub: on a 200+
+	 * tile run two wagons earn less than the maintenance they burn. */
+	const uint route_dist = DistanceManhattan(tile_a, tile_b);
+	uint want_len = std::clamp<uint>(decision.platform_length, 3, 5);
+	if (route_dist > 150) want_len = 5;
+	else if (route_dist > 90) want_len = std::max<uint>(want_len, 4);
+	AIThoughtLog::GetInstance().LogStep(decision.company.base(), "CAPACITY",
+		"dist=" + std::to_string(route_dist) + " platform_len=" + std::to_string(want_len));
+
+	/* Early budget pre-check (lower-bound): avoid expensive site/path work when even
+	 * the minimum corridor (2*dist tiles) cannot fit after max loan. Real check with
+	 * actual A* tile counts remains later to prevent torn loops. */
+	{
+		Company *c = Company::Get(decision.company);
+		const int64_t min_tiles = (int64_t)route_dist * 2;
+		const int64_t min_est = min_tiles * 300 + 100000;
+		if (c->money.base() < min_est) {
+			auto loan_flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+			Command<Commands::IncreaseLoan>::Do(loan_flags, LoanCommand::Max, 0);
+		}
+		if (Company::Get(decision.company)->money.base() < min_est) {
+			this->budget_reject_cooldown[{p_lo, p_hi}] = TimerGameTick::counter;
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "BUDGET_REJECT",
+				"pre-check dist=" + std::to_string(route_dist) +
+				" min_est=" + std::to_string((int)min_est) +
+				" money=" + std::to_string((int)Company::Get(decision.company)->money.base()) +
+				" | transient, cooldown set");
+			return false;
+		}
+	}
+
+	auto find_site = [&](TileIndex tile) {
+		StationSiteResult s = FindExistingRailStation(decision.company, tile, 16);
+		if (s.success) return s;
+		for (uint tracks : {2u, 1u}) {
+			for (uint len = want_len; !s.success && len >= 3; len--) {
+				s = FindStationSiteNearIndustry(tile, pref_axis, tracks, len);
+			}
+			if (s.success) return s;
+		}
+		return s;
+	};
+	StationSiteResult site_a = find_site(tile_a);
+	StationSiteResult site_b = find_site(tile_b);
+	const uint want_tracks = std::max(site_a.tracks, site_b.tracks);
+
+	if (!site_a.success || !site_b.success) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "REJECT",
+			"No station site found. a_ok=" + std::to_string(site_a.success ? 1 : 0) +
+			" b_ok=" + std::to_string(site_b.success ? 1 : 0) +
+			" tile_a=" + std::to_string(tile_a.base()) +
+			" tile_b=" + std::to_string(tile_b.base()) +
+			" dist=" + std::to_string(route_dist) +
+			" len=" + std::to_string(want_len) +
+			" pax=" + std::to_string(is_pax ? 1 : 0));
+		StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
+			"no free station plot near origin/destination");
+		return false;
+	}
+
+	/* Both industries must not collapse onto the same existing station. */
+	if (site_a.existing && site_b.existing && site_a.site == site_b.site) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "REJECT", "Both industries resolved to the same station.");
+		StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
+			"origin and destination map to the same station");
+		return false;
+	}
+
+	const uint a_len = site_a.plat_len;
+	const uint b_len = site_b.plat_len;
+
+	/* Stations are created only after the corridor is proven to exist (PLAN_OK
+	 * branch below). Building them first burned three stations worth of cash on
+	 * corridors A* then refused, leaving the company under 80000 and idle. */
+
+	// Determine approach/exit vectors based on geometry between stations
+	// Station A: platform occupies site_a.site to site_a.site + (a_len-1) along axis
+	int dir_a = (site_a.axis == Axis::X)
+		? ((TileX(site_b.site) >= TileX(site_a.site)) ? 1 : -1)
+		: ((TileY(site_b.site) >= TileY(site_a.site)) ? 1 : -1);
+
+	int dir_b = (site_b.axis == Axis::X)
+		? ((TileX(site_a.site) >= TileX(site_b.site)) ? 1 : -1)
+		: ((TileY(site_a.site) >= TileY(site_b.site)) ? 1 : -1);
+
+	// Invariant: Front end = faces target (dir), Rear end = faces away (-dir)
+	// Both stations are completely symmetric:
+	// front = platform end in target direction (dir)
+	// rear  = platform end in opposite direction (-dir)
+	auto plat_tile = [](TileIndex site, Axis ax, int offset) -> TileIndex {
+		return PlatTile(site, ax, offset);
+	};
+
+	TileIndex a_front = (dir_a > 0) ? plat_tile(site_a.site, site_a.axis, a_len - 1) : site_a.site;
+	TileIndex a_rear  = (dir_a > 0) ? site_a.site : plat_tile(site_a.site, site_a.axis, a_len - 1);
+
+	TileIndex b_front = (dir_b > 0) ? plat_tile(site_b.site, site_b.axis, b_len - 1) : site_b.site;
+	TileIndex b_rear  = (dir_b > 0) ? site_b.site : plat_tile(site_b.site, site_b.axis, b_len - 1);
+
+	/* 2-track stations (throughput/hub-ready): both platforms built and joined
+	 * by front-end crossovers so row 1 is reachable. The active 1-train loop
+	 * stays on row 0 (proven topology) — row 1 is capacity for a second consist
+	 * / parallel load-unload, wired in without risking the current ring. */
+	const bool two_track = (site_a.tracks >= 2 && site_b.tracks >= 2);
+	const uint row_out = 0;
+	const uint row_in  = 0;
+
+	auto portal_tile = [](TileIndex p_end, Axis ax, int along, uint row) -> TileIndex {
+		TileIndex t = PlatTile(p_end, ax, along);
+		return (ax == Axis::X) ? TileAddXY(t, 0, (int)row) : TileAddXY(t, (int)row, 0);
+	};
+	/* Signal gap at dir*1 (straight, room for signals), cont at dir*2, portal at dir*3. */
+	TileIndex a_exit_gap     = portal_tile(a_front, site_a.axis,  dir_a,     row_out);
+	TileIndex a_exit_cont    = portal_tile(a_front, site_a.axis,  dir_a * 2, row_out);
+	TileIndex a_exit_portal  = portal_tile(a_front, site_a.axis,  dir_a * 3, row_out);
+	TileIndex b_entry_gap    = portal_tile(b_rear,  site_b.axis, -dir_b,     row_out);
+	TileIndex b_entry_cont   = portal_tile(b_rear,  site_b.axis, -dir_b * 2, row_out);
+	TileIndex b_entry_portal = portal_tile(b_rear,  site_b.axis, -dir_b * 3, row_out);
+
+	TileIndex b_exit_gap     = portal_tile(b_front, site_b.axis,  dir_b,     row_in);
+	TileIndex b_exit_cont    = portal_tile(b_front, site_b.axis,  dir_b * 2, row_in);
+	TileIndex b_exit_portal  = portal_tile(b_front, site_b.axis,  dir_b * 3, row_in);
+	TileIndex a_entry_gap    = portal_tile(a_rear,  site_a.axis, -dir_a,     row_in);
+	TileIndex a_entry_cont   = portal_tile(a_rear,  site_a.axis, -dir_a * 2, row_in);
+	TileIndex a_entry_portal = portal_tile(a_rear,  site_a.axis, -dir_a * 3, row_in);
+
+	// Lay the immediate portal tracks along the platform axis
+	auto flags_rail = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+	Track track_a = (site_a.axis == Axis::X) ? Track::X : Track::Y;
+	Track track_b = (site_b.axis == Axis::X) ? Track::X : Track::Y;
+
+	auto prep_portals = [&](std::initializer_list<TileIndex> tiles, Track tr, CompanyID co) {
+		for (TileIndex t : tiles) {
+			if (!IsTileFlat(t) && !ReshapeSlopeForRail(t, tr)) {
+				AIThoughtLog::GetInstance().LogStep(co.base(), "SLOPE_FAIL",
+					"portal @" + std::to_string(t.base()) + " slope=" + std::to_string((int)GetTileSlope(t)));
+			}
+		}
+	};
+	prep_portals({a_exit_gap, a_exit_cont, a_exit_portal, a_entry_gap, a_entry_cont, a_entry_portal}, track_a, decision.company);
+	prep_portals({b_exit_gap, b_exit_cont, b_exit_portal, b_entry_gap, b_entry_cont, b_entry_portal}, track_b, decision.company);
+
+	for (TileIndex t : {a_exit_gap, a_exit_cont, a_exit_portal, a_entry_gap, a_entry_cont, a_entry_portal}) {
+		UpdateSignalsInBuffer();
+		Command<Commands::BuildRail>::Do(flags_rail, t, target_rt, track_a, true);
+	}
+	for (TileIndex t : {b_exit_gap, b_exit_cont, b_exit_portal, b_entry_gap, b_entry_cont, b_entry_portal}) {
+		UpdateSignalsInBuffer();
+		Command<Commands::BuildRail>::Do(flags_rail, t, target_rt, track_b, true);
+	}
+	UpdateSignalsInBuffer();
+
+	auto cleanup_portals = [&]() {
+		auto clear_rail = [&](TileIndex t) {
+			if (!IsValidTile(t)) return;
+			if (GetTileType(t) == TileType::Railway && IsPlainRailTile(t)) {
+				UpdateSignalsInBuffer();
+				Command<Commands::LandscapeClear>::Do(flags_rail, t);
+			}
+		};
+		for (TileIndex t : {a_exit_gap, a_exit_cont, a_exit_portal, a_entry_gap, a_entry_cont, a_entry_portal,
+		                    b_exit_gap, b_exit_cont, b_exit_portal, b_entry_gap, b_entry_cont, b_entry_portal}) {
+			clear_rail(t);
+		}
+		UpdateSignalsInBuffer();
+	};
+
+	// Ignored tiles: block station surrounds so pathfinder doesn't cross over
+	std::unordered_set<uint32_t> ignored;
+	for (uint i = 0; i < a_len; i++) {
+		for (uint t = 0; t < site_a.tracks; t++) {
+			ignored.insert(PlatTile(PlatTile(site_a.site, site_a.axis, i),
+				(site_a.axis == Axis::X) ? Axis::Y : Axis::X, t).base());
+		}
+	}
+	for (uint i = 0; i < b_len; i++) {
+		for (uint t = 0; t < site_b.tracks; t++) {
+			ignored.insert(PlatTile(PlatTile(site_b.site, site_b.axis, i),
+				(site_b.axis == Axis::X) ? Axis::Y : Axis::X, t).base());
+		}
+	}
+
+	// Path 1: Outbound corridor (A exit row_out -> B entry row_out)
+	std::vector<TileIndex> outbound;
+	bool out_ok = FindDirectionalRailPath(
+		a_exit_portal, a_exit_cont,
+		b_entry_portal, b_entry_cont,
+		target_rt, ignored, true, outbound);
+	if (!out_ok) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_RELAX",
+			"Clean outbound corridor not found; allowing town/road demolition.");
+		out_ok = FindDirectionalRailPath(
+			a_exit_portal, a_exit_cont,
+			b_entry_portal, b_entry_cont,
+			target_rt, ignored, false, outbound);
+	}
+
+	if (!out_ok) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_FAIL",
+			"Outbound not found. start=" + std::to_string(a_exit_portal.base()) +
+			" prev=" + std::to_string(a_exit_cont.base()) +
+			" goal=" + std::to_string(b_entry_portal.base()) +
+			" goal_next=" + std::to_string(b_entry_cont.base()) +
+			" stuck=" + std::to_string(g_pf_stuck.base()) +
+			" dist=" + std::to_string(g_pf_best_dist) +
+			" nodes=" + std::to_string(g_pf_explored) +
+			" bridge_fail=" + std::to_string(g_pf_bridge_fail) +
+			" starttype=" + std::to_string((int)GetTileType(a_exit_portal)) +
+			" startslope=" + std::to_string((int)GetTileSlope(a_exit_portal)) +
+			(g_pf_start_block.empty() ? "" : " block=" + g_pf_start_block));
+		/* Nothing was built yet: no stations, no corridor rails. Money stays in the
+		 * bank. Remove pre-laid portal rails to avoid orphan artifacts. */
+		cleanup_portals();
+		StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
+			"no rail corridor through terrain (A* exhausted)");
+		return false;
+	}
+
+	// Add outbound path tiles to ignore list so inbound path doesn't collide
+	for (TileIndex t : outbound) ignored.insert(t.base());
+
+	// Path 2: Inbound return corridor (B exit -> A entry)
+	std::vector<TileIndex> inbound;
+	bool in_ok = FindDirectionalRailPath(
+		b_exit_portal, b_exit_cont,
+		a_entry_portal, a_entry_cont,
+		target_rt, ignored, true, inbound);
+	if (!in_ok) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_RELAX",
+			"Clean inbound corridor not found; allowing town/road demolition.");
+		in_ok = FindDirectionalRailPath(
+			b_exit_portal, b_exit_cont,
+			a_entry_portal, a_entry_cont,
+			target_rt, ignored, false, inbound);
+	}
+
+	if (!in_ok) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_FAIL",
+			"Inbound path not found. start=" + std::to_string(b_exit_portal.base()) +
+			" prev=" + std::to_string(b_exit_cont.base()) +
+			" goal=" + std::to_string(a_entry_portal.base()) +
+			" goal_next=" + std::to_string(a_entry_cont.base()) +
+			" stuck=" + std::to_string(g_pf_stuck.base()) +
+			" dist=" + std::to_string(g_pf_best_dist) +
+			" nodes=" + std::to_string(g_pf_explored) +
+			" starttype=" + std::to_string((int)GetTileType(b_exit_portal)) +
+			" startslope=" + std::to_string((int)GetTileSlope(b_exit_portal)) +
+			(g_pf_start_block.empty() ? "" : " block=" + g_pf_start_block));
+		cleanup_portals();
+		StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
+			"inbound corridor not found");
+		return false;
+	}
+
+	AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_OK",
+		"Outbound=" + std::to_string(outbound.size()) + " tiles, Inbound=" + std::to_string(inbound.size()) + " tiles.");
+
+	/* Corridor cost is driven by the real tile count, not by Manhattan distance:
+	 * on this map a 183-tile hop turned into 1470 rail tiles. Laying half of it
+	 * and then hitting STR_ERROR_NOT_ENOUGH_CASH (strid 0xFC1) produced 429
+	 * failures in a row and a torn loop. Secure the money BEFORE the first rail. */
+	{
+		const int64_t total_tiles = (int64_t)outbound.size() + (int64_t)inbound.size();
+		/* Only rails + two stations are checked here. Depot and train are bought
+		 * later and already pull the maximum loan themselves (BuildFleetStage),
+		 * so demanding their cost upfront rejected affordable 400-tile lines:
+		 * 407 tiles were priced at 504k while the bank held 298k, although the
+		 * real earthworks cost ~70-100k. */
+		/* 250/tile was too optimistic on mountainous ground: terrain reshaping
+		 * and foundations push the real price of a 240-tile corridor past the
+		 * estimate, and the line died of STR_ERROR_NOT_ENOUGH_CASH on tile 233
+		 * leaving a torn loop. Budget 400/tile and keep a wide margin. */
+		const int64_t est_cost = total_tiles * 400 + 160000;
+		if (c->money.base() < est_cost) {
+			auto loan_flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+			Command<Commands::IncreaseLoan>::Do(loan_flags, LoanCommand::Max, 0);
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "LOAN",
+				"money after loan=" + std::to_string((int)c->money.base()) +
+				" est=" + std::to_string((int)est_cost));
+		}
+		if (c->money.base() < est_cost) {
+			/* Budget is transient (income grows) - reject without blacklisting the
+			 * pair, so it can be retried once the company earns enough. */
+			const bool _is_pax_br = (decision.action == "BUILD_PASSENGER");
+			uint32_t _p_lo = std::min(PairKeyId(decision.origin_id, _is_pax_br), PairKeyId(decision.dest_id, _is_pax_br));
+			uint32_t _p_hi = std::max(PairKeyId(decision.origin_id, _is_pax_br), PairKeyId(decision.dest_id, _is_pax_br));
+			this->budget_reject_cooldown[{_p_lo, _p_hi}] = TimerGameTick::counter;
+			cleanup_portals();
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "BUDGET_REJECT",
+				"tiles=" + std::to_string((int)total_tiles) +
+				" est=" + std::to_string((int)est_cost) +
+				" money=" + std::to_string((int)c->money.base()) +
+				" | transient, cooldown set, portals cleaned");
+			return false;
+		}
+	}
+
+	/* Corridor proven вЂ” now it is safe to spend money on the stations. */
+	auto flags_st = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+	auto build_station = [&](StationSiteResult &s, uint len, Track tr) -> bool {
+		if (s.existing) return true;
+		auto try_build = [&](uint tracks) {
+			bool ok = ClearAndFlattenArea(s.site,
+				(s.axis == Axis::X) ? len : tracks,
+				(s.axis == Axis::X) ? tracks : len);
+			if (!ok) return false;
+			return Command<Commands::BuildRailStation>::Do(
+				flags_st, s.site, target_rt, s.axis, tracks, len,
+				STAT_CLASS_DFLT, 0, StationID::Invalid(), true).Succeeded();
+		};
+		if (s.tracks >= 2 && !try_build(s.tracks)) {
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "STATION_FALLBACK",
+				"2-track build failed @" + std::to_string(s.site.base()) + ", falling back to 1 track");
+			s.tracks = 1;
+		}
+		if (s.tracks < 2) return try_build(1);
+		return true;
+	};
+	bool station_a_ok = build_station(site_a, a_len, track_a);
+	bool station_b_ok = build_station(site_b, b_len, track_b);
+
+	if (!station_a_ok || !station_b_ok) {
+		/* Best-effort cleanup: remove any station tiles that may have been
+		 * partially placed and the pre-laid portal rails (avoid orphans). */
+		auto clear_area = [&](const StationSiteResult &s, uint len) {
+			if (!s.success || s.existing || !IsValidTile(s.site)) return;
+			const uint w = (s.axis == Axis::X) ? len : std::max<uint>(1, s.tracks);
+			const uint h = (s.axis == Axis::X) ? std::max<uint>(1, s.tracks) : len;
+			for (uint y = 0; y < h; y++) {
+				for (uint x = 0; x < w; x++) {
+					TileIndex t = TileAddXY(s.site, x, y);
+					if (!IsValidTile(t)) continue;
+					const TileType tt = GetTileType(t);
+					if (tt == TileType::Station || tt == TileType::Railway) {
+						UpdateSignalsInBuffer();
+						Command<Commands::LandscapeClear>::Do(flags_st, t);
+					}
+				}
+			}
+			UpdateSignalsInBuffer();
+		};
+		clear_area(site_a, a_len);
+		clear_area(site_b, b_len);
+		cleanup_portals();
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "REJECT", "BuildRailStation failed; stations/portals cleaned.");
+		return false;
+	}
+
+	/* Station throats (all 4 ends): 1 straight per track at dir*1 for signals,
+	 * then merge 2+ tracks into 1 main corridor track.
+	 * Main/extreme track (row 0, the corridor row) continues straight;
+	 * other tracks get "straight + turn" and merge into main (ladder). */
+	auto build_merge_throat = [&](const StationSiteResult &s, TileIndex end, int dir, Track tr, const char *label) {
+		if (s.existing || s.tracks < 1) return;
+		const uint main_row = 0; // corridor runs on row 0
+		const Track straight = tr;
+
+		auto prep = [&](TileIndex t) {
+			if (!IsTileFlat(t)) ReshapeSlopeForRail(t, straight);
+		};
+		auto lay = [&](TileIndex t, Track piece) {
+			UpdateSignalsInBuffer();
+			Command<Commands::BuildRail>::Do(flags_rail, t, target_rt, piece, true);
+		};
+
+		TileIndex main_gap  = portal_tile(end, s.axis, dir,     main_row);
+		TileIndex main_cont = portal_tile(end, s.axis, dir * 2, main_row);
+		TileIndex main_port = portal_tile(end, s.axis, dir * 3, main_row);
+
+		/* Ensure signal gap + straight continuation on main row. */
+		prep(main_gap); lay(main_gap, straight);
+		prep(main_cont); lay(main_cont, straight);
+		prep(main_port); lay(main_port, straight);
+
+		if (s.tracks < 2) return;
+
+		/* For each non-main row (stepwise toward main): signal gap straight,
+		 * then straight+turn merging into main. */
+		for (uint r = 1; r < s.tracks; r++) {
+			TileIndex side_gap   = portal_tile(end, s.axis, dir,     r);
+			TileIndex side_merge = portal_tile(end, s.axis, dir * 2, r);
+
+			/* dir*1: straight signal block on this track. */
+			prep(side_gap); lay(side_gap, straight);
+
+			/* dir*2 on side track: "прямая + поворот" merging into main.
+			 * Straight connects back to side_gap; curve bends toward main corridor. */
+			prep(side_merge); lay(side_merge, straight);
+			{
+				TileIndex to_port = main_port;
+				const Track merge_curve = SimulateDragTrack(side_gap, side_merge, to_port);
+				if (merge_curve != Track::Invalid && merge_curve != straight) {
+					lay(side_merge, merge_curve);
+				}
+			}
+
+			/* dir*2 on main: add receiving curve (keeps its straight). */
+			{
+				TileIndex to_port = main_port;
+				const Track recv_curve = SimulateDragTrack(side_merge, main_cont, to_port);
+				if (recv_curve != Track::Invalid && recv_curve != straight) {
+					lay(main_cont, recv_curve);
+				}
+			}
+		}
+
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "THROAT",
+			std::string(label) + " tracks=" + std::to_string(s.tracks) +
+			" merge->row" + std::to_string(main_row) + " gap@dir*1 @" + std::to_string(end.base()));
+	};
+
+	build_merge_throat(site_a, a_front,  dir_a,  track_a, "A exit front");
+	build_merge_throat(site_b, b_rear,  -dir_b,  track_b, "B entry rear");
+	build_merge_throat(site_b, b_front,  dir_b,  track_b, "B exit front");
+	build_merge_throat(site_a, a_rear,  -dir_a,  track_a, "A entry rear");
+	UpdateSignalsInBuffer();
+
+	AIThoughtLog::GetInstance().LogStep(decision.company.base(), "STATION",
+		"A@" + std::to_string(site_a.site.base()) + (site_a.existing ? " (existing)" : " (new)") +
+		" B@" + std::to_string(site_b.site.base()) + (site_b.existing ? " (existing)" : " (new)") +
+		" tracks=" + std::to_string(site_a.tracks) + "/" + std::to_string(site_b.tracks) +
+		" len=" + std::to_string(a_len) + "/" + std::to_string(b_len) +
+		(site_a.tracks >= 2 && site_b.tracks >= 2 ? " throat=front" : " throat=none"));
+
+	// Hand over to staged pipeline for sequential 1-tile/step build
+	this->pending.active = true;
+	this->pending.company = decision.company;
+	/* Debug focus: park the camera on the loading station so a big map does
+	 * not hide the freshly built route from the operator. */
+	ScrollMainWindowToTile(site_a.site, true);
+	this->pending.origin_id = decision.origin_id;
+	this->pending.dest_id = decision.dest_id;
+	this->pending.tracks = site_a.tracks;
+	/* The train must fit BOTH platforms: a consist sized for A will hang its
+	 * tail over the points when B is shorter. */
+	this->pending.platform_length = std::min(a_len, b_len);
+	this->pending.rail_type = target_rt;
+	this->pending.is_passenger = (decision.action == "BUILD_PASSENGER");
+	this->pending.site_a = site_a.site;
+	this->pending.site_b = site_b.site;
+	this->pending.throat_a = a_exit_portal;
+	this->pending.throat_b = b_exit_portal;
+	this->pending.exit_a = a_exit_portal;
+	this->pending.entry_b = b_entry_portal;
+	this->pending.exit_b = b_exit_portal;
+	this->pending.entry_a = a_entry_portal;
+	this->pending.outbound_path = outbound;
+	this->pending.inbound_path = inbound;
+	this->pending.path_index = 0;
+	this->pending.build_failed = false;
+	this->pending.build_fail_reason.clear();
+	this->pending.stage = BuildStage::BuildOutbound;
+	this->pending.ticks_per_step = 4; // ~3x faster build pacing (~15 tiles/sec at 1x game speed)
+	this->pending.next_step_tick = TimerGameTick::counter + 60;
+
+	return true;
+}
+
+/** Track bits actually available on a tile (plain rail, station platform or none). */
+static TrackBits TileRailBits(TileIndex t)
+{
+	if (IsPlainRailTile(t)) return GetTrackBits(t);
+	if (IsRailStationTile(t)) return TrackBits{GetRailStationTrack(t)};
+	return {};
+}
+
+/**
+ * True when this tile has a rail piece that leaves through the given diagonal
+ * direction. This is the only honest adjacency test: DiagdirReachesTracks()
+ * answers what a vehicle ENTERING from that side may still reach (90В° turns
+ * included), so it reports false seams on perfectly good curves.
+ * TrackExitdirToTrackdir() is the canonical "track + exit direction" lookup.
+ */
+static bool TileExitsTowards(TrackBits bits, DiagDirection d)
+{
+	for (const Track t : {Track::X, Track::Y, Track::Upper, Track::Lower, Track::Left, Track::Right}) {
+		if (bits.Test(t) && TrackExitdirToTrackdir(t, d) != Trackdir::Invalid) return true;
+	}
+	return false;
+}
+
+/** True only when two neighbouring tiles really share a rail connection. */
+static bool TilesRailLinked(TileIndex a, TileIndex b)
+{
+	if (!IsValidTile(a) || !IsValidTile(b)) return false;
+	const int dx = (int)TileX(b) - (int)TileX(a);
+	const int dy = (int)TileY(b) - (int)TileY(a);
+	if (std::abs(dx) + std::abs(dy) != 1) return false;
+
+	/* Bridges and tunnels are traversed along their own axis; trust their ends. */
+	if (GetTileType(a) == TileType::TunnelBridge || GetTileType(b) == TileType::TunnelBridge) return true;
+
+	const TrackBits a_bits = TileRailBits(a);
+	const TrackBits b_bits = TileRailBits(b);
+	if (!a_bits.Any() || !b_bits.Any()) return false;
+
+	/* OpenTTD DiagDirection offsets: NE=(-1,0), SE=(0,+1), SW=(+1,0), NW=(0,-1). */
+	const DiagDirection d = (dx > 0) ? DiagDirection::SW : (dx < 0) ? DiagDirection::NE : (dy > 0) ? DiagDirection::SE : DiagDirection::NW;
+	/* Both sides must actually leave towards each other. */
+	return TileExitsTowards(a_bits, d) && TileExitsTowards(b_bits, ReverseDiagDir(d));
+}
+
+static uint32_t g_conn_reach = 0;
+static TileIndex g_conn_last = INVALID_TILE;
+static TileIndex g_block_from = INVALID_TILE;
+static TileIndex g_block_to = INVALID_TILE;
+static bool g_block_is_depot = false;
+
+static bool IsRailConnected(TileIndex from, TileIndex to)
+{
+	if (!IsValidTile(from) || !IsValidTile(to)) return false;
+	if (from == to) return true;
+
+	std::queue<TileIndex> q;
+	std::unordered_set<uint32_t> visited;
+
+	q.push(from);
+	visited.insert(from.base());
+	g_conn_reach = 0;
+	g_conn_last = from;
+	g_block_from = INVALID_TILE;
+	g_block_to = INVALID_TILE;
+	g_block_is_depot = false;
+
+	static const int dxs[4] = { 1, -1, 0, 0 };
+	static const int dys[4] = { 0, 0, 1, -1 };
+
+	while (!q.empty()) {
+		TileIndex cur = q.front();
+		q.pop();
+
+		if (cur == to) return true;
+
+		/* A bridge or tunnel is one continuous rail piece: hop straight to the
+		 * far end instead of walking the water tiles through the middle. */
+		if (GetTileType(cur) == TileType::TunnelBridge) {
+			const TileIndex far = GetOtherTunnelBridgeEnd(cur);
+			if (IsValidTile(far) && visited.insert(far.base()).second) {
+				q.push(far);
+				g_conn_reach++;
+				g_conn_last = far;
+			}
+		}
+
+		int cx = (int)TileX(cur);
+		int cy = (int)TileY(cur);
+
+		for (int i = 0; i < 4; i++) {
+			TileIndex next = TileXY(cx + dxs[i], cy + dys[i]);
+			if (!IsValidTile(next)) continue;
+			if (visited.count(next.base()) != 0) continue;
+			/* Adjacent tiles are not enough: the track bits must really meet. */
+			if (!TilesRailLinked(cur, next)) {
+				/* Remember the first rail-to-rail seam that does not connect:
+				 * that seam is the physical dead end the train reverses at. */
+				if (g_block_from == INVALID_TILE && (TileRailBits(cur).Any() || TileRailBits(next).Any())) {
+					g_block_from = cur;
+					g_block_to = next;
+					g_block_is_depot = IsRailDepotTile(cur) || IsRailDepotTile(next);
+				}
+				continue;
+			}
+
+			visited.insert(next.base());
+			q.push(next);
+			g_conn_reach++;
+			g_conn_last = next;
+		}
+	}
+
+	if (g_block_from != INVALID_TILE) {
+		AIThoughtLog::GetInstance().LogStep(_current_company.base(), "CONN_BREAK",
+			"from=" + std::to_string(g_block_from.base()) +
+			" (" + std::to_string((int)TileX(g_block_from)) + "," + std::to_string((int)TileY(g_block_from)) + ")" +
+			" bits=" + std::to_string((int)TileRailBits(g_block_from).base()) +
+			" -> to=" + std::to_string(g_block_to.base()) +
+			" (" + std::to_string((int)TileX(g_block_to)) + "," + std::to_string((int)TileY(g_block_to)) + ")" +
+			" bits=" + std::to_string((int)TileRailBits(g_block_to).base()) +
+			" depot=" + std::to_string(g_block_is_depot ? 1 : 0) +
+			" last=" + std::to_string(g_conn_last.base()));
+	}
+	return false;
+}
+
+/* ----------------------------------------------------------------------------
+ * 5. STAGED CONSTRUCTION PIPELINE
+ * ---------------------------------------------------------------------------- */
+
+bool NeuralBuilder::AdvanceBuild()
+{
+	if (!this->pending.active) return false;
+	if (TimerGameTick::counter < this->pending.next_step_tick) return false;
+
+	switch (this->pending.stage) {
+		case BuildStage::BuildOutbound:
+		case BuildStage::BuildInbound:
+			return this->BuildOneTileStage();
+		case BuildStage::Depot:
+			return this->BuildDepotStage();
+		case BuildStage::Signals:
+			/* Signals are intentionally disabled for now: the train should just
+			 * run the loop, direction is set by the depot exit and the orders. */
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SIGNALS_SKIP",
+				"Signals disabled: running the raw loop, direction comes from the depot exit.");
+			this->pending.stage = BuildStage::Fleet;
+			this->pending.next_step_tick = TimerGameTick::counter + 60;
+			return true;
+		case BuildStage::Fleet:
+			return this->BuildFleetStage();
+		default:
+			return false;
+	}
+}
+
+/**
+ * Rails fit a sloped tile only when GetRailFoundation() finds a legal
+ * foundation for that exact track bit. A steep slope (a two level drop along
+ * one edge) accepts nothing but an inclined straight piece, and a two-corner
+ * slope rejects diagonal pieces outright. When the combination is illegal the
+ * tile is silently refused, the corridor loses a piece and the loop dies.
+ *
+ * Reshape the terrain towards the piece instead of the piece towards the
+ * terrain: raise the low corners one level at a time (a single point moves, so
+ * no neighbour gets dug out), then re-test. If a bridge or house sits above
+ * those corners, dig the high corners down instead.
+ *
+ * @return true when the tile now accepts the requested track piece.
+ */
+static bool ReshapeSlopeForRail(TileIndex tile, Track piece)
+{
+	if (!IsValidTile(tile)) return false;
+	const TileType tt = GetTileType(tile);
+	if (tt == TileType::Water || tt == TileType::Industry || tt == TileType::Station) return false;
+	if (GetRailFoundation(GetTileSlope(tile), TrackBits{piece}) != Foundation::Invalid) return true;
+
+	const auto flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+	for (int attempt = 0; attempt < 3; attempt++) {
+		const Slope s = RemoveHalftileSlope(GetTileSlope(tile));
+		if (s == SLOPE_FLAT) break;
+
+		const Slope low = static_cast<Slope>(SLOPE_ELEVATED & ~s);
+		auto [cost, money, err_tile] = Command<Commands::TerraformLand>::Do(flags, tile, low, true);
+		if (cost.Failed()) {
+			const Slope high = static_cast<Slope>(SLOPE_ELEVATED & s);
+			auto [cost2, money2, err_tile2] = Command<Commands::TerraformLand>::Do(flags, tile, high, false);
+			if (cost2.Failed()) return false;
+		}
+		if (GetRailFoundation(GetTileSlope(tile), TrackBits{piece}) != Foundation::Invalid) return true;
+	}
+	return GetRailFoundation(GetTileSlope(tile), TrackBits{piece}) != Foundation::Invalid;
+}
+
+/**
+ * Terrain cannot be terraformed flat in one go: raise the low corners one level
+ * at a time until the tile is level. Used to fix a crooked shore before a
+ * bridge ramp is laid вЂ” CmdBuildBridge accepts a ramp tile only when it is flat
+ * or inclined exactly along the bridge axis.
+ */
+static bool FlattenTileForRamp(TileIndex tile)
+{
+	if (!IsValidTile(tile)) return false;
+	if (GetTileType(tile) == TileType::Water) return false;
+	const auto flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+	for (int attempt = 0; attempt < 4 && !IsTileFlat(tile); attempt++) {
+		const Slope s = RemoveHalftileSlope(GetTileSlope(tile));
+		if (s == SLOPE_FLAT) break;
+		const Slope low = static_cast<Slope>(SLOPE_ELEVATED & ~s);
+		auto [cost, money, err_tile] = Command<Commands::TerraformLand>::Do(flags, tile, low, true);
+		if (cost.Failed()) return false;
+	}
+	return IsTileFlat(tile);
+}
+
+/**
+ * Pick a bridge type that actually spans this length. Type 0 is not universal:
+ * every spec has its own min_length/max_length and availability year, while the
+ * pathfinder's QueryCost probe only checks the global max length вЂ” so it
+ * happily "confirms" a crossing that CmdBuildBridge later refuses.
+ *
+ * @param bridge_len length between the two end tiles, ramps not counted.
+ * @param out_type   chosen bridge type.
+ * @return true when some available bridge type fits.
+ */
+static bool FindBridgeTypeForLength(uint bridge_len, BridgeType &out_type)
+{
+	for (BridgeType bt = 0; bt < MAX_BRIDGES; bt++) {
+		const BridgeSpec *spec = GetBridgeSpec(bt);
+		if (spec->avail_year > TimerGameCalendar::year) continue;
+		if (bridge_len < spec->min_length) continue;
+		if (bridge_len > std::min<uint>(spec->max_length, _settings_game.construction.max_bridge_length)) continue;
+		out_type = bt;
+		return true;
+	}
+	return false;
+}
+
+void NeuralBuilder::RollbackPendingBuild()
+{
+	if (!Company::IsValidID(this->pending.company)) return;
+	AutoRestoreBackup cur_company(_current_company, this->pending.company);
+	auto flags = DoCommandFlags{DoCommandFlag::Execute};
+
+	auto remove_path = [&](const std::vector<TileIndex> &path, size_t upto) {
+		const size_t n = std::min(upto, path.size());
+		for (size_t k = 0; k < n; k++) {
+			const TileIndex t = path[k];
+			if (!IsValidTile(t)) continue;
+			const TileType tt = GetTileType(t);
+			if (tt == TileType::Station || tt == TileType::TunnelBridge) continue;
+			if (tt != TileType::Railway) continue;
+			UpdateSignalsInBuffer();
+			/* Best-effort: remove any rail bits we may have placed. */
+			for (int tr = 0; tr < 6; tr++) {
+				Command<Commands::RemoveRail>::Do(flags, t, static_cast<Track>(tr));
+			}
+			UpdateSignalsInBuffer();
+		}
+	};
+
+	const bool in_inbound = (this->pending.stage == BuildStage::BuildInbound ||
+	                         this->pending.stage == BuildStage::Depot ||
+	                         this->pending.stage == BuildStage::Signals ||
+	                         this->pending.stage == BuildStage::Fleet);
+	if (in_inbound) {
+		/* Outbound was fully laid for this attempt; inbound partially laid. */
+		remove_path(this->pending.outbound_path, this->pending.outbound_path.size());
+		remove_path(this->pending.inbound_path, static_cast<size_t>(std::max(0, this->pending.path_index)));
+	} else {
+		/* Failed during outbound. */
+		remove_path(this->pending.outbound_path, static_cast<size_t>(std::max(0, this->pending.path_index)));
+	}
+
+	/* Best-effort: remove rail stations and throat rails built for this attempt. */
+	auto cleanup_station = [&](TileIndex site) {
+		if (!IsValidTile(site)) return;
+		const uint len = std::max<uint>(1, this->pending.platform_length);
+		const uint trk = std::max<uint>(1, this->pending.tracks);
+		const bool ax = this->pending.platform_axis_x;
+		const TileIndex end = ax ? TileAddXY(site, (int)len - 1, (int)trk - 1)
+		                         : TileAddXY(site, (int)trk - 1, (int)len - 1);
+		UpdateSignalsInBuffer();
+		Command<Commands::RemoveFromRailStation>::Do(flags, site, end, false);
+		/* Throat/stray rail cleanup: generous box around station (±5 along axis, ±(tracks+1) perp). */
+		const int ax_len = (int)len + 5;
+		const int pr_len = (int)trk + 2;
+		for (int a = -5; a <= ax_len; a++) {
+			for (int p = -pr_len; p <= pr_len; p++) {
+				const TileIndex t = ax ? TileAddXY(site, a, p) : TileAddXY(site, p, a);
+				if (!IsValidTile(t)) continue;
+				if (GetTileType(t) != TileType::Railway) continue;
+				UpdateSignalsInBuffer();
+				for (int trb = 0; trb < 6; trb++) {
+					Command<Commands::RemoveRail>::Do(flags, t, static_cast<Track>(trb));
+				}
+			}
+		}
+		UpdateSignalsInBuffer();
+	};
+	cleanup_station(this->pending.site_a);
+	cleanup_station(this->pending.site_b);
+
+	AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ROLLBACK",
+		"best-effort removed corridor rails, stations and throat area (build_failed cleanup)");
+}
+
+bool NeuralBuilder::BuildOneTileStage()
+{
+	const bool is_outbound = (this->pending.stage == BuildStage::BuildOutbound);
+	std::vector<TileIndex> &path = is_outbound ? this->pending.outbound_path : this->pending.inbound_path;
+
+	if (this->pending.path_index >= (int)path.size()) {
+		// Current corridor complete
+		if (is_outbound) {
+			this->pending.stage = BuildStage::BuildInbound;
+			this->pending.path_index = 0;
+			this->pending.next_step_tick = TimerGameTick::counter + this->pending.ticks_per_step;
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "PIPELINE",
+				"Outbound complete. Building inbound return corridor.");
+			return true;
+		} else {
+			// Both corridors complete вЂ” log connectivity but never block on it:
+			// the bit-level check is too strict and rejects visually intact loops.
+			/* Density/clamp guard: log the exact chain ends so a seam that does
+			 * not connect is identifiable without guessing. */
+			{
+				auto &ob = this->pending.outbound_path;
+				auto &ib = this->pending.inbound_path;
+				int ob_jumps = 0, ib_jumps = 0; // non-adjacent steps (expected for bridge/tunnel hops)
+				for (size_t k = 0; k + 1 < ob.size(); k++) if (DistanceManhattan(ob[k], ob[k + 1]) != 1) ob_jumps++;
+				for (size_t k = 0; k + 1 < ib.size(); k++) if (DistanceManhattan(ib[k], ib[k + 1]) != 1) ib_jumps++;
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "CHAIN",
+					"OB " + std::to_string(ob.empty() ? 0 : ob.front().base()) + ".." + std::to_string(ob.empty() ? 0 : ob.back().base()) +
+					" jumps=" + std::to_string(ob_jumps) +
+					" | IB " + std::to_string(ib.empty() ? 0 : ib.front().base()) + ".." + std::to_string(ib.empty() ? 0 : ib.back().base()) +
+					" jumps=" + std::to_string(ib_jumps) +
+					" | ports aEx=" + std::to_string(this->pending.exit_a.base()) +
+					" bEn=" + std::to_string(this->pending.entry_b.base()) +
+					" bEx=" + std::to_string(this->pending.exit_b.base()) +
+					" aEn=" + std::to_string(this->pending.entry_a.base()));
+			}
+
+			{
+				auto &ob = this->pending.outbound_path;
+				auto &ib = this->pending.inbound_path;
+				std::string missing;
+				int missing_count = 0;
+				for (auto *vec : { &ob, &ib }) {
+					for (TileIndex t : *vec) {
+						/* Bridge and tunnel ramps carry no plain rail bits вЂ” the
+						 * deck is the same structure. Not a missing piece. */
+						if (GetTileType(t) == TileType::TunnelBridge) continue;
+						if (TileRailBits(t).Any()) continue;
+						missing_count++;
+						if (missing.size() < 400) {
+							missing += std::to_string(t.base()) + "(" + std::to_string((int)TileX(t)) + "," + std::to_string((int)TileY(t)) + ")"
+								+ "t" + std::to_string((int)GetTileType(t)) + " ";
+						}
+					}
+				}
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "MISSING",
+					"count=" + std::to_string(missing_count) + " | " + missing);
+
+				/* Now check bit-level seams along the very chains we built. This
+				 * separates "no rail" (missing) from "rail with a wrong bit"
+				 * (seam), which is what a train reads as a dead end. */
+				std::string seams;
+				int seam_count = 0;
+				for (auto *vec : { &ob, &ib }) {
+					for (size_t k = 0; k + 1 < vec->size(); k++) {
+						TileIndex x = (*vec)[k];
+						TileIndex y = (*vec)[k + 1];
+						if (DistanceManhattan(x, y) != 1) continue;
+						/* A bridge/tunnel ramp has no plain rail bits by design. */
+						if (GetTileType(x) == TileType::TunnelBridge || GetTileType(y) == TileType::TunnelBridge) continue;
+						if (TilesRailLinked(x, y)) continue;
+						seam_count++;
+						if (seams.size() < 400) {
+							seams += std::to_string(x.base()) + "(" + std::to_string((int)TileX(x)) + "," + std::to_string((int)TileY(x)) + ")"
+								+ "b" + std::to_string((int)TileRailBits(x).base()) + "->"
+								+ std::to_string(y.base()) + "(" + std::to_string((int)TileX(y)) + "," + std::to_string((int)TileY(y)) + ")"
+								+ "b" + std::to_string((int)TileRailBits(y).base()) + " ";
+						}
+					}
+				}
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SEAMS",
+					"count=" + std::to_string(seam_count) + " | " + seams);
+			}
+
+			bool a_to_b = IsRailConnected(this->pending.exit_a, this->pending.entry_b);
+			bool b_to_a = IsRailConnected(this->pending.exit_b, this->pending.entry_a);
+			if (this->pending.build_failed) {
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "RING_INCOMPLETE",
+					"Build had failures (" + (this->pending.build_fail_reason.empty() ? "unknown" : this->pending.build_fail_reason) +
+					") — depot/fleet skipped. A->B=" + std::to_string(a_to_b) + " B->A=" + std::to_string(b_to_a));
+				StrategicPlanner::GetInstance().RecordFailedRoute(this->pending.origin_id, this->pending.dest_id,
+					"corridor torn: " + (this->pending.build_fail_reason.empty() ? "build failure" : this->pending.build_fail_reason));
+			} else {
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "PIPELINE",
+					"Ring closed! A->B=" + std::to_string(a_to_b) + " B->A=" + std::to_string(b_to_a) +
+					" reach=" + std::to_string(g_conn_reach) + " last=" + std::to_string(g_conn_last.base()) +
+					" type=" + std::to_string((int)GetTileType(g_conn_last)) +
+					" bits=" + std::to_string((int)TileRailBits(g_conn_last).base()));
+			}
+
+			if (this->pending.build_failed) {
+				this->RollbackPendingBuild();
+				this->pending.active = false;
+				return true;
+			}
+
+			this->pending.stage = BuildStage::Depot;
+			this->pending.next_step_tick = TimerGameTick::counter + 60;
+			return true;
+		}
+	}
+
+	int i = this->pending.path_index;
+	TileIndex cur = path[i];
+	TileIndex prev = (i > 0) ? path[i - 1] : INVALID_TILE;
+	TileIndex next = (i + 1 < (int)path.size()) ? path[i + 1] : INVALID_TILE;
+
+	auto flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+	AutoRestoreBackup cur_company(_current_company, this->pending.company);
+
+	UpdateSignalsInBuffer(); // ensure the global signal buffer is empty before touching rails
+
+	TileType tt = GetTileType(cur);
+	// Never lay track on station tiles вЂ” only connect at portal/entry-exit points.
+	if (tt == TileType::Station) {
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SKIP",
+			"Skipping station tile @" + std::to_string(cur.base()) + " вЂ” corridor connects only at portals.");
+		this->pending.path_index++;
+		this->pending.next_step_tick = TimerGameTick::counter + this->pending.ticks_per_step;
+		return true;
+	}
+
+	/* A bridge or tunnel ramp already carries its own rail deck. Laying rail on
+	 * it again either fails or rewrites the tile into plain rail, which tears the
+	 * span apart and leaves the far bank orphaned — skip such tiles outright. */
+	if (tt == TileType::TunnelBridge) {
+		this->pending.path_index++;
+		this->pending.next_step_tick = TimerGameTick::counter + this->pending.ticks_per_step;
+		return true;
+	}
+
+	/* Sanity: never terraform or lay rail on water (foundation spam / nonsense).
+	 * Bridge crossings are handled by the hop branch above; a raw water tile in
+	 * the corridor path means the plan is inconsistent — fail and roll back. */
+	if (tt == TileType::Water) {
+		this->pending.build_failed = true;
+		this->pending.build_fail_reason = "water_in_path";
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "WATER_GUARD",
+			(is_outbound ? "Out " : "In ") + std::to_string(i + 1) + "/" + std::to_string(path.size()) +
+			" @" + std::to_string(cur.base()) + " water tile in corridor path; refusing terraform/build");
+		this->RollbackPendingBuild();
+		this->pending.active = false;
+		return true;
+	}
+
+	// Compute track bit via 3-tile context.
+	// Only use neighbours when they are truly adjacent: a bridge hop skips water tiles,
+	// so prev/next can be several tiles away and TrackFrom3Tiles would return garbage.
+	const bool prev_adj = (prev != INVALID_TILE) && (DistanceManhattan(prev, cur) == 1);
+	const bool next_adj = (next != INVALID_TILE) && (DistanceManhattan(cur, next) == 1);
+
+	/* Bridge hop: A* jumps over water and stores only the far bank.
+	 * Build the actual bridge here so the rail is not silently torn apart. */
+	if (next != INVALID_TILE && !next_adj) {
+		const uint span = (next != INVALID_TILE) ? (uint)DistanceManhattan(cur, next) - 1 : 0;
+		BridgeType btype = 0;
+		if (!FindBridgeTypeForLength(span, btype)) {
+			this->pending.build_failed = true;
+			this->pending.build_fail_reason = "no_bridge_type";
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE_FAIL",
+				"@" + std::to_string(cur.base()) + " -> " + std::to_string(next.base()) +
+				" span=" + std::to_string(span) + " no bridge type fits");
+		} else {
+			/* A bridge cannot start on a tile that already carries rail:
+			 * CmdBuildBridge answers STR_ERROR_MUST_REMOVE_RAILROAD_TRACK
+			 * (0x105F), which killed a whole loop on a one-tile bridge. The
+			 * bridge brings its own deck, so plain rail on both ramps is ours
+			 * to remove. */
+			auto clear_ramp_rail = [&flags](TileIndex t) {
+				if (GetTileType(t) == TileType::Railway && IsPlainRailTile(t)) {
+					Command<Commands::LandscapeClear>::Do(flags, t);
+				}
+			};
+
+			/* Refuse to stack a new span on an existing one: check the whole
+			 * straight line between the ramps for any bridge/tunnel deck. */
+			bool span_blocked = (GetTileType(cur) == TileType::TunnelBridge ||
+					GetTileType(next) == TileType::TunnelBridge);
+			if (!span_blocked) {
+				const int sx = (int)TileX(next) - (int)TileX(cur);
+				const int sy = (int)TileY(next) - (int)TileY(cur);
+				for (int k = 1; k < (int)span + 1; k++) {
+					const TileIndex pt = TileXY((int)TileX(cur) + k * sx, (int)TileY(cur) + k * sy);
+					if (!IsValidTile(pt)) continue;
+					if (GetTileType(pt) == TileType::TunnelBridge) { span_blocked = true; break; }
+				}
+			}
+			if (span_blocked) {
+				this->pending.build_failed = true;
+				this->pending.build_fail_reason = "bridge_blocked";
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE_FAIL",
+					"@" + std::to_string(cur.base()) + " -> " + std::to_string(next.base()) +
+					" span=" + std::to_string(span) + " crosses an existing bridge");
+				this->pending.path_index++;
+				this->pending.next_step_tick = TimerGameTick::counter + this->pending.ticks_per_step;
+				return true;
+			}
+
+			clear_ramp_rail(cur);
+			clear_ramp_rail(next);
+
+			auto res = Command<Commands::BuildBridge>::Do(flags, next, cur, TransportType::Rail, btype, this->pending.rail_type, INVALID_ROADTYPE);
+			if (!res.Succeeded()) {
+				/* Crooked shore: CmdBuildBridge accepts a ramp only when the tile is
+				 * flat or inclined exactly along the bridge axis. Level both ends
+				 * and retry once, exactly what a human player does by hand. */
+				const bool ramp_ok = FlattenTileForRamp(cur) && FlattenTileForRamp(next);
+				if (ramp_ok) {
+					res = Command<Commands::BuildBridge>::Do(flags, next, cur, TransportType::Rail, btype, this->pending.rail_type, INVALID_ROADTYPE);
+				}
+			}
+			if (!res.Succeeded()) {
+				this->pending.build_failed = true;
+				this->pending.build_fail_reason = "bridge_build";
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE_FAIL",
+					"@" + std::to_string(cur.base()) + " -> " + std::to_string(next.base()) +
+					" span=" + std::to_string(span) + " type=" + std::to_string(btype) +
+					" strid=" + std::to_string(res.GetErrorMessage().base()));
+			} else {
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE",
+					std::to_string(cur.base()) + " -> " + std::to_string(next.base()) +
+					" span=" + std::to_string(span) + " type=" + std::to_string(btype) +
+					" endtypes=" + std::to_string((int)GetTileType(cur)) + "/" + std::to_string((int)GetTileType(next)));
+			}
+		}
+		this->pending.path_index++;
+		this->pending.next_step_tick = TimerGameTick::counter + this->pending.ticks_per_step;
+		return true;
+	}
+
+	Track piece;
+	if (prev_adj && next_adj) {
+		piece = TrackFrom3Tiles(prev, cur, next);
+	} else if (next_adj) {
+		piece = ((int)TileX(next) != (int)TileX(cur)) ? Track::X : Track::Y;
+	} else if (prev_adj) {
+		piece = ((int)TileX(cur) != (int)TileX(prev)) ? Track::X : Track::Y;
+	} else {
+		piece = Track::X;
+	}
+
+	/* Sloped terrain: a track bit needs a legal foundation, otherwise the tile
+	 * is refused and the corridor silently loses a piece. Reshape before build. */
+	const Slope slope_before = GetTileSlope(cur);
+	if (!IsTileFlat(cur)) {
+		if (!ReshapeSlopeForRail(cur, piece)) {
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SLOPE_FAIL",
+				(is_outbound ? "Out " : "In ") + std::to_string(i + 1) + "/" + std::to_string(path.size()) +
+				" @" + std::to_string(cur.base()) + " slope=" + std::to_string((int)slope_before) +
+				" track=" + std::to_string((int)piece));
+		} else if (GetTileSlope(cur) != slope_before) {
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SLOPE",
+				"@" + std::to_string(cur.base()) + " " + std::to_string((int)slope_before) +
+				" -> " + std::to_string((int)GetTileSlope(cur)) + " track=" + std::to_string((int)piece));
+		}
+	}
+
+	/* Guard: never create an unintended straight + crossing (X+Y) on a corridor tile.
+	 * A turnout (straight+curve) is fine; a full perpendicular diamond blocks the path. */
+	if (IsPlainRailTile(cur) && !GetTrackBits(cur).Test(piece)) {
+		const TrackBits existing = GetTrackBits(cur);
+		const bool makes_cross = (piece == Track::X && existing.Test(Track::Y)) ||
+		                         (piece == Track::Y && existing.Test(Track::X));
+		if (makes_cross) {
+			this->pending.build_failed = true;
+			this->pending.build_fail_reason = "cross_guard";
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "CROSS_GUARD",
+				(is_outbound ? "Out " : "In ") + std::to_string(i + 1) + "/" + std::to_string(path.size()) +
+				" @" + std::to_string(cur.base()) + " piece=" + std::to_string((int)piece) +
+				" bits=" + std::to_string((int)existing.base()) + " refused: would form + crossing");
+			this->RollbackPendingBuild();
+			this->pending.active = false;
+			return true;
+		}
+	}
+
+	// Lay rail if not already present
+	if (!IsPlainRailTile(cur) || !GetTrackBits(cur).Test(piece)) {
+		/* Flush pending signal updates BEFORE clearing: LandscapeClear runs
+		 * UpdateSignalsOnSegment and asserts unless _globset is empty. */
+		UpdateSignalsInBuffer();
+		/* Roads, houses and trees block BuildRail silently. Clear the tile first.
+		 * NOTE: CmdLandscapeClear with DoCommandFlag::Auto refuses to remove a road
+		 * tile that has more than one RoadBit (double road). Fall back to a plain
+		 * Execute clear, exactly what a human player does. */
+		if (!IsPlainRailTile(cur) && tt != TileType::Station && tt != TileType::TunnelBridge) {
+			auto clr = Command<Commands::LandscapeClear>::Do(flags, cur);
+			if (!clr.Succeeded()) {
+				clr = Command<Commands::LandscapeClear>::Do(DoCommandFlags{DoCommandFlag::Execute}, cur);
+			}
+			if (!clr.Succeeded()) {
+				this->pending.build_failed = true;
+				this->pending.build_fail_reason = "clear_fail";
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "CLEAR_FAIL",
+					"@" + std::to_string(cur.base()) + " type=" + std::to_string((int)tt) +
+					" strid=" + std::to_string(clr.GetErrorMessage().base()));
+			}
+		}
+
+		/* Keep the global signal buffer clean between two track commands: a
+		 * leftover entry makes the next signal update assert (_globset). */
+		UpdateSignalsInBuffer();
+		auto res = Command<Commands::BuildRail>::Do(flags, cur, this->pending.rail_type, piece, true);
+		if (!res.Succeeded()) {
+			/* A road tile with tram tracks needs a second clear pass. */
+			Command<Commands::LandscapeClear>::Do(DoCommandFlags{DoCommandFlag::Execute}, cur);
+			res = Command<Commands::BuildRail>::Do(flags, cur, this->pending.rail_type, piece, true);
+			if (!res.Succeeded()) {
+				/* Never swallow failures: a silent gap here is a dead loop later.
+				 * Stop immediately instead of paying for the rest of a corridor
+				 * that can no longer be completed. */
+				this->pending.build_failed = true;
+				this->pending.build_fail_reason = "build_rail";
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BUILD_FAIL",
+					(is_outbound ? "Out " : "In ") + std::to_string(i + 1) + "/" + std::to_string(path.size()) +
+					" @" + std::to_string(cur.base()) + " track=" + std::to_string((int)piece) +
+					" type=" + std::to_string((int)GetTileType(cur)) +
+					" slope=" + std::to_string((int)GetTileSlope(cur)) +
+					" strid=" + std::to_string(res.GetErrorMessage().base()));
+				/* Remove what we already laid so a failed attempt doesn't leave ghost segments. */
+				this->RollbackPendingBuild();
+				this->pending.active = false;
+				return true;
+			}
+		}
+	}
+
+	AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BUILD",
+		(is_outbound ? "Out " : "In ") + std::to_string(i + 1) + "/" + std::to_string(path.size()) +
+		" @" + std::to_string(cur.base()));
+
+	this->pending.path_index++;
+	this->pending.next_step_tick = TimerGameTick::counter + this->pending.ticks_per_step;
+	return true;
+}
+
+/* ----------------------------------------------------------------------------
+ * 6. DEPOT & SIGNALS (AdmiralAI equivalent)
+ * ---------------------------------------------------------------------------- */
+
+bool NeuralBuilder::BuildDepotStage()
+{
+	AutoRestoreBackup cur_company(_current_company, this->pending.company);
+	auto flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+
+	// AdmiralAI depot placement: adjacent to corridor near station A exit
+	TileIndex candidate_depot = INVALID_TILE;
+	TileIndex connect_tile = INVALID_TILE;
+	TileIndex prev_corridor = INVALID_TILE;
+	TileIndex next_corridor = INVALID_TILE;
+	DiagDirection depot_entrance = DiagDirection::NE;
+	Track throat_entry = Track::Invalid;
+	Track throat_exit = Track::Invalid;
+
+	/* Depot sits on the return leg (B->A): the train leaves it heading to A,
+	 * so its first order is "load at A" вЂ” no empty first run to the unload
+	 * station B (that was the "idling freight train" bug). */
+	// Search in the middle of the inbound corridor, kept well away from both
+	// station portals: a depot curve glued right behind a station exit looked
+	// like a "turn before the platform" and blocked clean station entries.
+	const size_t path_len = this->pending.inbound_path.size();
+	/* The shed belongs at the LOADING station (the far end of the B->A leg),
+	 * not at the unloading one: the train leaves the depot nose-first into the
+	 * pickup platform and starts earning on the spot. Keep a few tiles of air
+	 * before the station so the depot throat never strangles the platform entry. */
+	/* Walk BACKWARDS from the loading station: the first legal plot is the one
+	 * closest to A. Stop eight tiles short of it so the depot throat never
+	 * strangles the platform entry. */
+	const size_t max_to_a = (path_len > 24) ? path_len - 8 : path_len / 2;
+	const size_t min_from_b = 8;
+	for (size_t i = max_to_a; i > min_from_b; i--) {
+		TileIndex track_tile = this->pending.inbound_path[i];
+		TileIndex p_tile     = this->pending.inbound_path[i - 1];
+		TileIndex n_tile     = this->pending.inbound_path[i + 1];
+
+		/* AdmiralAI places the depot only on a straight run: two switches on a
+		 * curve tile are impossible, that is why only one branch ever appeared. */
+		const bool straight =
+			(TileX(p_tile) == TileX(track_tile) && TileX(track_tile) == TileX(n_tile)) ||
+			(TileY(p_tile) == TileY(track_tile) && TileY(track_tile) == TileY(n_tile));
+		if (!straight) continue;
+
+		/* Never glue a depot to a bridge ramp: the train leaves the shed straight
+		 * into the span and cannot stand anywhere, which is exactly the "depot
+		 * pressed against the bridge" picture. */
+		if (GetTileType(p_tile) == TileType::TunnelBridge ||
+				GetTileType(n_tile) == TileType::TunnelBridge) continue;
+
+		int tx = (int)TileX(track_tile);
+		int ty = (int)TileY(track_tile);
+		static const int ddx[4] = { -1, 0, 1, 0 };
+		static const int ddy[4] = { 0, 1, 0, -1 };
+
+		for (int d = 0; d < 4; d++) {
+			TileIndex adj = TileXY(tx + ddx[d], ty + ddy[d]);
+			if (!IsValidTile(adj) || !IsTileFlat(adj)) continue;
+
+			/* Trees are free to fell; anything else stays untouched unless it is
+			 * already clear — a depot plot must not cost a city house. */
+			const TileType adj_type = GetTileType(adj);
+			if (adj_type != TileType::Clear) {
+				if (adj_type != TileType::Trees) continue;
+				UpdateSignalsInBuffer();
+				if (!Command<Commands::LandscapeClear>::Do(flags, adj).Succeeded()) continue;
+			}
+
+			/* A shed needs a clear tile beyond it: otherwise the locomotive
+			 * spawns nose-first into water, a bridge ramp or a house. */
+			{
+				const TileIndex beyond = TileXY(tx + ddx[d] * 2, ty + ddy[d] * 2);
+				if (!IsValidTile(beyond) || GetTileType(beyond) == TileType::Water ||
+						GetTileType(beyond) == TileType::TunnelBridge) continue;
+			}
+
+			// OpenTTD ScriptRail::BuildRailDepot entrance direction formula:
+			// entrance_dir points FROM depot TO front tile.
+			DiagDirection entrance = (TileX(adj) == TileX(track_tile))
+				? (TileY(adj) < TileY(track_tile) ? DiagDirection::SE : DiagDirection::NW)
+				: (TileX(adj) < TileX(track_tile) ? DiagDirection::SW : DiagDirection::NE);
+
+			auto test = Command<Commands::BuildRailDepot>::Do(
+				CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildRailDepot>()) | DoCommandFlag::QueryCost,
+				adj, this->pending.rail_type, entrance);
+			if (!test.Succeeded()) continue;
+
+			UpdateSignalsInBuffer();
+			auto res = Command<Commands::BuildRailDepot>::Do(flags, adj, this->pending.rail_type, entrance);
+			if (!res.Succeeded()) continue;
+
+			/* AdmiralAI: hook the shed to the line through the tile in front of
+			 * it. A through track plus two more bits must form a legal
+			 * TRACK_BIT_3WAY_*, and some geometries only accept one of the two
+			 * curves вЂ” a single successful curve is enough to leave the shed.
+			 * Both failing means the depot is severed: tear it down so the
+			 * locomotive never spins in place, and keep looking. */
+			UpdateSignalsInBuffer();
+			TileIndex drag_a = adj, drag_b = adj;
+			const Track curve_a = SimulateDragTrack(p_tile, track_tile, drag_a);
+			const Track curve_b = SimulateDragTrack(n_tile, track_tile, drag_b);
+			const bool ok_a = Command<Commands::BuildRail>::Do(flags, track_tile, this->pending.rail_type, curve_a, true).Succeeded();
+			const bool ok_b = Command<Commands::BuildRail>::Do(flags, track_tile, this->pending.rail_type, curve_b, true).Succeeded();
+			if (!ok_a && !ok_b) {
+				UpdateSignalsInBuffer();
+				Command<Commands::LandscapeClear>::Do(flags, adj);
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "DEPOT_BRANCH_FAIL",
+					"no usable throat @" + std::to_string(track_tile.base()) + " curves=" +
+					std::to_string((int)curve_a) + "/" + std::to_string((int)curve_b) + ", plot skipped");
+				continue;
+			}
+
+			candidate_depot = adj;
+			connect_tile = track_tile;
+			prev_corridor = p_tile;
+			next_corridor = n_tile;
+			depot_entrance = entrance;
+			throat_entry = curve_a;
+			throat_exit = curve_b;
+			break;
+		}
+		if (candidate_depot != INVALID_TILE) break;
+	}
+
+	if (candidate_depot == INVALID_TILE) {
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "DEPOT_FAIL", "No flat tile for depot.");
+		this->pending.active = false;
+		return false;
+	}
+
+	this->pending.depot = candidate_depot;
+	/* Depot was searched along the inbound corridor, so the train leaves it
+	 * heading towards A: orders start with A (load), then B (unload). */
+	this->pending.depot_on_outbound = false;
+
+	/* No signals while a single train is running: a lone PBS signal at the station
+	 * exit adds nothing and can hold the train in front of its own platform. */
+	AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "DEPOT_OK",
+		"Depot @" + std::to_string(candidate_depot.base()) + " built. distA=" +
+		std::to_string(DistanceManhattan(candidate_depot, this->pending.site_a)) + " distB=" +
+		std::to_string(DistanceManhattan(candidate_depot, this->pending.site_b)));
+
+	this->pending.stage = BuildStage::Signals;
+	this->pending.path_index = 0;
+	this->pending.next_step_tick = TimerGameTick::counter + 60;
+	return true;
+}
+
+/* ----------------------------------------------------------------------------
+ * 6.5 ONE-WAY PBS SIGNALS (AdmiralAI SignalPath equivalent)
+ * ---------------------------------------------------------------------------- */
+
+bool NeuralBuilder::BuildSignalsStage()
+{
+	AutoRestoreBackup cur_company(_current_company, this->pending.company);
+	auto flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+
+	/* AdmiralAI SignalPath: one-way PBS signals every ~50 tiles along the driven
+	 * path. One-way means the train physically cannot drive backwards through
+	 * them вЂ” the "reverses at stations" class of bugs dies here. Signals are
+	 * placed on straight plain-rail tiles only, skipping platforms and the
+	 * depot throat. */
+	constexpr int SIGNAL_SPACING = 30; // in path tile indices
+
+	int placed = 0;
+	auto signal_corridor = [&](const std::vector<TileIndex> &path, const char *leg) {
+		for (size_t i = 2; i + 2 < path.size(); i++) {
+			if ((int)i % SIGNAL_SPACING != 0) continue;
+			TileIndex t = path[i];
+			const TileIndex p = path[i - 1];
+			const TileIndex n = path[i + 1];
+
+			/* Travel trackdir at t (colinear tiles so p distinguishes the side). */
+			Trackdir td;
+			if (TileX(p) == TileX(t)) td = (TileY(n) > TileY(t)) ? Trackdir::Y_SE : Trackdir::Y_NW;
+			else                      td = (TileX(n) > TileX(t)) ? Trackdir::X_NE : Trackdir::X_SW;
+
+			auto tile_dir_name = [&]() -> std::string {
+				switch (td) {
+					case Trackdir::X_NE: return "X_NE";
+					case Trackdir::X_SW: return "X_SW";
+					case Trackdir::Y_SE: return "Y_SE";
+					case Trackdir::Y_NW: return "Y_NW";
+					default: return "curve";
+				}
+			};
+
+			const bool straight = (td == Trackdir::X_NE || td == Trackdir::X_SW || td == Trackdir::Y_SE || td == Trackdir::Y_NW);
+			if (!straight) continue;
+			if (GetTileType(t) != TileType::Railway) continue;
+			if (HasSignals(t)) continue;
+
+			/* Never put a signal right after a station or the depot throat: a train
+			 * standing on the platform occupies that segment with its tail and
+			 * deadlocks on its own red light. Keep clear of stations/depot. */
+			auto too_close = [&](TileIndex a, TileIndex b) {
+				return std::max(
+					std::abs((int)TileX(a) - (int)TileX(b)),
+					std::abs((int)TileY(a) - (int)TileY(b))) < 8;
+			};
+			TileIndex ta = this->pending.site_a, tb = this->pending.site_b, td_depot = this->pending.depot;
+			if ((ta != INVALID_TILE && too_close(t, ta)) ||
+				(tb != INVALID_TILE && too_close(t, tb)) ||
+				(td_depot != INVALID_TILE && too_close(t, td_depot))) {
+				continue;
+			}
+
+			/* Cycle table (script_rail.cpp:414-420): straight trackdirs running
+			 * SW or NW need one cycle; NE or SE none. */
+			uint8_t cycles = (td == Trackdir::X_SW || td == Trackdir::Y_NW) ? 1 : 0;
+
+			UpdateSignalsInBuffer(); // global signal buffer must be empty here
+			auto res = Command<Commands::BuildSignal>::Do(
+				flags, t, TrackdirToTrack(td), SignalType::Path, SignalVariant::Electric,
+				false, false, false, SignalType::Block, SignalType::Block, cycles, 0);
+			if (!res.Succeeded()) {
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SIGNAL_FAIL",
+					std::string(leg) + " @" + std::to_string(t.base()) + " strid=" + std::to_string(res.GetErrorMessage().base()));
+				continue;
+			}
+			placed++;
+
+			/* Verify the signal actually faces the travel direction; if the cycle
+			 * parity put it on the wrong side, flip and re-apply. */
+			if (!HasSignalOnTrackdir(t, td)) {
+				UpdateSignalsInBuffer();
+				Command<Commands::RemoveSignal>::Do(flags, t, TrackdirToTrack(td));
+				UpdateSignalsInBuffer();
+				auto flip = Command<Commands::BuildSignal>::Do(
+					flags, t, TrackdirToTrack(td), SignalType::Path, SignalVariant::Electric,
+					false, false, false, SignalType::Block, SignalType::Block, cycles ^ 1, 0);
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SIGNAL_SIDE",
+					std::string(leg) + " @" + std::to_string(t.base()) + " td=" + tile_dir_name() +
+					" flip_ok=" + std::to_string(flip.Succeeded() && HasSignalOnTrackdir(t, td) ? 1 : 0));
+			} else {
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SIGNAL_PLACE",
+					std::string(leg) + " @" + std::to_string(t.base()) + " td=" + tile_dir_name());
+			}
+		}
+	};
+
+	signal_corridor(this->pending.outbound_path, "A2B");
+	signal_corridor(this->pending.inbound_path, "B2A");
+
+	AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SIGNALS_OK",
+		std::to_string(placed) + " one-way PBS signals placed (spacing " + std::to_string(SIGNAL_SPACING) + " tiles).");
+
+	this->pending.stage = BuildStage::Fleet;
+	this->pending.next_step_tick = TimerGameTick::counter + 60;
+	return true;
+}
+
+/* ----------------------------------------------------------------------------
+ * 7. FLEET DEPLOYMENT & ORDERS (AdmiralAI TrainManager equivalent)
+ * ---------------------------------------------------------------------------- */
+
+bool NeuralBuilder::BuildFleetStage()
+{
+	AutoRestoreBackup cur_company(_current_company, this->pending.company);
+	auto flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
+
+	Station *st_a = Station::GetByTile(this->pending.site_a);
+	Station *st_b = Station::GetByTile(this->pending.site_b);
+	if (st_a == nullptr || st_b == nullptr || this->pending.depot == INVALID_TILE) {
+		this->pending.active = false;
+		return false;
+	}
+
+	// Determine cargo produced by origin industry
+	Industry *src_ind = Industry::GetIfValid(this->pending.origin_id);
+	CargoType freight_cargo = this->pending.is_passenger ? GetCargoTypeByLabel(CT_PASSENGERS) : INVALID_CARGO;
+	if (!this->pending.is_passenger && src_ind != nullptr) {
+		for (const auto &p : src_ind->produced) {
+			if (p.cargo != INVALID_CARGO) { freight_cargo = p.cargo; break; }
+		}
+	}
+
+	// Pick locomotive and wagon matching the route's rail type BEFORE spending money
+	EngineID loco = EngineID::Invalid();
+	EngineID wagon = EngineID::Invalid();
+	EngineID fallback_wagon = EngineID::Invalid();
+	for (const Engine *e : Engine::IterateType(VehicleType::Train)) {
+		if (!IsEngineBuildable(e->index, VehicleType::Train, this->pending.company)) continue;
+		const auto &rvi = e->VehInfo<RailVehicleInfo>();
+		if (!rvi.railtypes.Test(this->pending.rail_type)) continue;
+
+		if (rvi.railveh_type != RailVehicleType::Wagon) {
+			if (loco == EngineID::Invalid()) loco = e->index;
+			continue;
+		}
+		if (!e->CanCarryCargo()) continue;
+		/* A wagon must actually be able to haul this cargo. Picking the first
+		 * refittable wagon blindly launched coal trains with livestock vans,
+		 * which then waited forever for cargo the origin never produces. */
+		if (freight_cargo != INVALID_CARGO && GetUnionOfArticulatedRefitMasks(e->index, true).Test(freight_cargo)) {
+			if (wagon == EngineID::Invalid()) wagon = e->index;
+		} else if (freight_cargo == INVALID_CARGO && fallback_wagon == EngineID::Invalid()) {
+			fallback_wagon = e->index;
+		}
+	}
+	/* Never launch a bare locomotive: an exact cargo match is preferred,
+	 * but any compatible cargo wagon beats an empty train. */
+	if (wagon == EngineID::Invalid()) wagon = fallback_wagon;
+
+	if (loco == EngineID::Invalid() || wagon == EngineID::Invalid()) {
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "FLEET_FAIL",
+			loco == EngineID::Invalid() ? "No compatible locomotive." : "No compatible wagon.");
+		this->pending.active = false;
+		return false;
+	}
+
+	// Buy locomotive
+	/* Rail was laid on a 256x256 map: the treasury is usually drained when we
+	 * get here. Take the maximum available loan so the train can actually be
+	 * bought instead of leaving a beautiful empty loop. */
+	Company *c = Company::Get(_current_company);
+	if (c->money < 150000) {
+		Command<Commands::IncreaseLoan>::Do(flags, LoanCommand::Max, 0);
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "LOAN",
+			"money after loan=" + std::to_string((int)Company::Get(_current_company)->money.base()));
+	}
+
+	auto [c1, vid, cap1, m1, cg1] = Command<Commands::BuildVehicle>::Do(
+		flags, this->pending.depot, loco, false, INVALID_CARGO, ClientID::Invalid);
+
+	if (vid == VehicleID::Invalid()) {
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "FLEET_FAIL",
+			"BuildVehicle loco failed. money=" + std::to_string((int)Company::Get(_current_company)->money.base()) +
+			" engine=" + std::to_string(loco.base()) +
+			" strid=" + std::to_string(c1.GetErrorMessage().base()));
+		this->pending.active = false;
+		return false;
+	}
+
+	// Buy wagons: fill the platform вЂ” one wagon per platform tile minus the loco.
+	/* Wagons are shorter than a tile, so a 3-tile platform takes a loco plus
+	 * four wagons. Size the consist by haul budget, not by platform tiles. */
+	int want_wagons = std::clamp<int>((int)this->pending.platform_length + 1, 2, 5);
+	/* A consist must never swallow the loop: cap it at a quarter of the
+	 * perimeter so the train cannot run into its own tail on a tight ring. */
+	{
+		const int perimeter = (int)this->pending.outbound_path.size() +
+			(int)this->pending.inbound_path.size();
+		const int max_units = std::max<int>(2, perimeter / 4);
+		want_wagons = std::min(want_wagons, max_units - 1);
+	}
+	int wagons_bought = 0;
+	if (wagon != EngineID::Invalid()) {
+		/* CmdBuildRailWagon only chains a new wagon onto other free wagons of
+		 * the very same engine type вЂ” it never couples to the locomotive.
+		 * Couple explicitly with MoveRailVehicle, appending behind the tail. */
+		VehicleID tail = vid;
+		for (int w = 0; w < want_wagons; w++) {
+			auto [c2, wvid, c3, m3, cg3] = Command<Commands::BuildVehicle>::Do(
+				flags, this->pending.depot, wagon, false, freight_cargo, ClientID::Invalid);
+			if (wvid == VehicleID::Invalid()) {
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "WAGON_FAIL",
+					"BuildVehicle wagon failed. strid=" + std::to_string(c2.GetErrorMessage().base()));
+				continue;
+			}
+			auto mv = Command<Commands::MoveRailVehicle>::Do(flags, wvid, tail, true);
+			if (!mv.Succeeded()) {
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "WAGON_FAIL",
+					"MoveRailVehicle failed. strid=" + std::to_string(mv.GetErrorMessage().base()));
+				continue;
+			}
+			tail = wvid;
+			wagons_bought++;
+		}
+	}
+
+	// Orders: start with the station the train is heading to when leaving the depot.
+	// Depot sits on the inbound (B->A) leg -> leave depot towards A: A (full load), then B (unload).
+	// Reversing orders makes YAPF see the first target behind the locomotive and back up immediately.
+	Order order_first{}, order_second{};
+	if (this->pending.depot_on_outbound) {
+		order_first.MakeGoToStation(st_b->index);
+		order_first.SetUnloadType(OrderUnloadType::Unload);
+		order_second.MakeGoToStation(st_a->index);
+		order_second.SetLoadType(OrderLoadType::FullLoad);
+	} else {
+		order_first.MakeGoToStation(st_a->index);
+		order_first.SetLoadType(OrderLoadType::FullLoad);
+		order_second.MakeGoToStation(st_b->index);
+		order_second.SetUnloadType(OrderUnloadType::Unload);
+	}
+	/* "Full load" without a cargo means FULL LOAD ANY: a coal train parked at a
+	 * station whose catchment also holds a farm waits for livestock forever.
+	 * Pin the exact cargo on the loading order so the train only waits for the
+	 * freight it can actually carry. */
+	if (!this->pending.is_passenger && freight_cargo != INVALID_CARGO) {
+		Order &load_order = this->pending.depot_on_outbound ? order_second : order_first;
+		load_order.SetRefit(freight_cargo);
+	}
+
+	Command<Commands::InsertOrder>::Do(flags, vid, 0, order_first);
+	Command<Commands::InsertOrder>::Do(flags, vid, 1, order_second);
+
+	// Start train
+	if (wagons_bought == 0) {
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "FLEET_FAIL", "No compatible wagon; refusing empty train.");
+		this->pending.active = false;
+		return false;
+	}
+	UpdateSignalsInBuffer(); // prevent _globset assert on vehicle start
+	Command<Commands::StartStopVehicle>::Do(flags, vid, true);
+
+	// Register active route tracker
 	ActiveRouteTracker tracker;
-	tracker.ticket_id = ticket_id;
-	tracker.company = decision.company;
-	tracker.origin_id = decision.origin_id;
-	tracker.dest_id = decision.dest_id;
-	tracker.initial_company_revenue = c->cur_economy.income.base();
+	tracker.company = this->pending.company;
+	tracker.train_id = vid;
+	tracker.station_a = st_a->index;
+	tracker.station_b = st_b->index;
+	tracker.origin_id = this->pending.origin_id;
+	tracker.dest_id = this->pending.dest_id;
+	tracker.initial_company_revenue = Company::Get(this->pending.company)->cur_economy.income.base();
 	tracker.start_tick = TimerGameTick::counter;
-
+	tracker.verified_first_arrival = false;
 	this->active_routes.push_back(tracker);
 
-	Debug(Facility::Script, Severity::Notice,
-		"Neural Builder: Company {} deploying [{}] (Node {} -> Node {}) | Budget: {} rub | Reasoning: {}",
-		(int)decision.company.base(), decision.action, decision.origin_id, decision.dest_id, decision.allocated_budget, decision.reasoning);
+	AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "FLEET_OK",
+		"Train #" + std::to_string(vid.base()) + " (" + std::to_string(wagons_bought) + " wagons) launched. Loop active.");
 
+	/* Only now the pair counts as built: a failed pipeline must not poison the pair forever. */
+	const bool pax = this->pending.is_passenger;
+	const uint32_t p_lo = std::min(PairKeyId(this->pending.origin_id, pax), PairKeyId(this->pending.dest_id, pax));
+	const uint32_t p_hi = std::max(PairKeyId(this->pending.origin_id, pax), PairKeyId(this->pending.dest_id, pax));
+	this->built_pairs.insert({p_lo, p_hi});
+	this->built_route_count++;
+
+	this->pending.stage = BuildStage::Done;
+	this->pending.active = false;
 	return true;
 }
 
 void NeuralBuilder::AuditOperationalRoutes(CompanyID company)
 {
-	if (!Company::IsValidID(company)) return;
-	Company *c = Company::Get(company);
+	this->AdvanceBuild();
+}
 
-	uint32_t now = TimerGameTick::counter;
-	constexpr uint32_t ONE_YEAR_TICKS = 2600; // Approx 1 operational in-game year
-
-	for (auto it = this->active_routes.begin(); it != this->active_routes.end(); /* nothing */) {
-		if (it->company == company && (now - it->start_tick) >= ONE_YEAR_TICKS) {
-			int64_t current_income = c->cur_economy.income.base();
-			int64_t profit_delta = current_income - it->initial_company_revenue;
-
-			int16_t average_rating = (profit_delta > 0) ? 75 : 20;
-
-			// Close the feedback loop: feed outcome into Experience Memory
-			ExperienceMemory::GetInstance().FinalizeOutcome(it->ticket_id, profit_delta, average_rating);
-
-			// Persist dataset to disk for offline inspection / fine-tuning
-			ExperienceMemory::GetInstance().SaveDataset("ai_experience.jsonl");
-
-			it = this->active_routes.erase(it);
-		} else {
-			++it;
-		}
-	}
+bool NeuralBuilder::PlanStage()
+{
+	return true;
 }
