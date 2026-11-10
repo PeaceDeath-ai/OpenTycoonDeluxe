@@ -1261,7 +1261,9 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		clear_area(site_a, a_len);
 		clear_area(site_b, b_len);
 		cleanup_portals();
-		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "REJECT", "BuildRailStation failed; stations/portals cleaned.");
+		this->budget_reject_cooldown[{p_lo, p_hi}] = TimerGameTick::counter;
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "REJECT",
+			"BuildRailStation failed; stations/portals cleaned, cooldown set.");
 		return false;
 	}
 
