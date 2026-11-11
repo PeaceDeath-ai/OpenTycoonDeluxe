@@ -926,13 +926,13 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	AIThoughtLog::GetInstance().LogStep(decision.company.base(), "CAPACITY",
 		"dist=" + std::to_string(route_dist) + " platform_len=" + std::to_string(want_len));
 
-	/* Early budget pre-check (lower-bound): avoid expensive site/path work when even
-	 * the minimum corridor (2*dist tiles) cannot fit after max loan. Real check with
-	 * actual A* tile counts remains later to prevent torn loops. */
+	/* Early budget pre-check (lower-bound): skip only clearly unaffordable pairs.
+	 * Real check uses actual A* tile counts later; if build runs out of cash, tile
+	 * BUILD_FAIL triggers rollback (no torn loop), so this gate must not be too strict. */
 	{
 		Company *c = Company::Get(decision.company);
 		const int64_t min_tiles = (int64_t)route_dist * 2;
-		const int64_t min_est = min_tiles * 300 + 100000;
+		const int64_t min_est = min_tiles * 260 + 80000;
 		if (c->money.base() < min_est) {
 			auto loan_flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
 			Command<Commands::IncreaseLoan>::Do(loan_flags, LoanCommand::Max, 0);
@@ -1194,21 +1194,23 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		 * so demanding their cost upfront rejected affordable 400-tile lines:
 		 * 407 tiles were priced at 504k while the bank held 298k, although the
 		 * real earthworks cost ~70-100k. */
-		/* 250/tile was too optimistic on mountainous ground: terrain reshaping
-		 * and foundations push the real price of a 240-tile corridor past the
-		 * estimate, and the line died of STR_ERROR_NOT_ENOUGH_CASH on tile 233
-		 * leaving a torn loop. Budget 400/tile and keep a wide margin. */
-		const int64_t est_cost = total_tiles * 400 + 160000;
+		/* Cost estimate for rails + stations. Kept realistic (not overly pessimistic):
+		 * if we run short mid-build, BUILD_FAIL/command failure triggers rollback, so
+		 * blocking viable routes is worse than attempting with cleanup on failure. */
+		const int64_t est_cost = total_tiles * 350 + 120000;
+		const int64_t floor_cost = total_tiles * 260 + 85000;
 		if (c->money.base() < est_cost) {
 			auto loan_flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
 			Command<Commands::IncreaseLoan>::Do(loan_flags, LoanCommand::Max, 0);
+			c = Company::Get(decision.company);
 			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "LOAN",
 				"money after loan=" + std::to_string((int)c->money.base()) +
-				" est=" + std::to_string((int)est_cost));
+				" est=" + std::to_string((int)est_cost) +
+				" floor=" + std::to_string((int)floor_cost));
 		}
-		if (c->money.base() < est_cost) {
-			/* Budget is transient (income grows) - reject without blacklisting the
-			 * pair, so it can be retried once the company earns enough. */
+		if (c->money.base() < floor_cost) {
+			/* Only reject when clearly below the survival floor; otherwise try to build
+			 * and rely on rollback if funds run out mid-construction. */
 			const bool _is_pax_br = (decision.action == "BUILD_PASSENGER");
 			uint32_t _p_lo = std::min(PairKeyId(decision.origin_id, _is_pax_br), PairKeyId(decision.dest_id, _is_pax_br));
 			uint32_t _p_hi = std::max(PairKeyId(decision.origin_id, _is_pax_br), PairKeyId(decision.dest_id, _is_pax_br));
@@ -1217,8 +1219,9 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "BUDGET_REJECT",
 				"tiles=" + std::to_string((int)total_tiles) +
 				" est=" + std::to_string((int)est_cost) +
+				" floor=" + std::to_string((int)floor_cost) +
 				" money=" + std::to_string((int)c->money.base()) +
-				" | transient, cooldown set, portals cleaned");
+				" | below floor, cooldown set, portals cleaned");
 			return false;
 		}
 	}
@@ -1842,6 +1845,13 @@ bool NeuralBuilder::BuildOneTileStage()
 		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "WATER_GUARD",
 			(is_outbound ? "Out " : "In ") + std::to_string(i + 1) + "/" + std::to_string(path.size()) +
 			" @" + std::to_string(cur.base()) + " water tile in corridor path; refusing terraform/build");
+		StrategicPlanner::GetInstance().RecordFailedRoute(this->pending.origin_id, this->pending.dest_id, "water in corridor path");
+		{
+			const bool pax = this->pending.is_passenger;
+			uint32_t plo = std::min(PairKeyId(this->pending.origin_id, pax), PairKeyId(this->pending.dest_id, pax));
+			uint32_t phi = std::max(PairKeyId(this->pending.origin_id, pax), PairKeyId(this->pending.dest_id, pax));
+			this->budget_reject_cooldown[{plo, phi}] = TimerGameTick::counter;
+		}
 		this->RollbackPendingBuild();
 		this->pending.active = false;
 		return true;
@@ -1972,6 +1982,13 @@ bool NeuralBuilder::BuildOneTileStage()
 				(is_outbound ? "Out " : "In ") + std::to_string(i + 1) + "/" + std::to_string(path.size()) +
 				" @" + std::to_string(cur.base()) + " piece=" + std::to_string((int)piece) +
 				" bits=" + std::to_string((int)existing.base()) + " refused: would form + crossing");
+			StrategicPlanner::GetInstance().RecordFailedRoute(this->pending.origin_id, this->pending.dest_id, "cross_guard: would form + crossing");
+			{
+				const bool pax = this->pending.is_passenger;
+				uint32_t plo = std::min(PairKeyId(this->pending.origin_id, pax), PairKeyId(this->pending.dest_id, pax));
+				uint32_t phi = std::max(PairKeyId(this->pending.origin_id, pax), PairKeyId(this->pending.dest_id, pax));
+				this->budget_reject_cooldown[{plo, phi}] = TimerGameTick::counter;
+			}
 			this->RollbackPendingBuild();
 			this->pending.active = false;
 			return true;
@@ -2021,6 +2038,13 @@ bool NeuralBuilder::BuildOneTileStage()
 					" type=" + std::to_string((int)GetTileType(cur)) +
 					" slope=" + std::to_string((int)GetTileSlope(cur)) +
 					" strid=" + std::to_string(res.GetErrorMessage().base()));
+				StrategicPlanner::GetInstance().RecordFailedRoute(this->pending.origin_id, this->pending.dest_id, "build_rail failed");
+				{
+					const bool pax = this->pending.is_passenger;
+					uint32_t plo = std::min(PairKeyId(this->pending.origin_id, pax), PairKeyId(this->pending.dest_id, pax));
+					uint32_t phi = std::max(PairKeyId(this->pending.origin_id, pax), PairKeyId(this->pending.dest_id, pax));
+					this->budget_reject_cooldown[{plo, phi}] = TimerGameTick::counter;
+				}
 				/* Remove what we already laid so a failed attempt doesn't leave ghost segments. */
 				this->RollbackPendingBuild();
 				this->pending.active = false;

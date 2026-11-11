@@ -214,7 +214,9 @@ std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality pe
 	for (size_t i = 0; i < valid_pairs.size(); ++i) {
 		if (i > 0) ss << ",\n";
 		const auto &vp = valid_pairs[i];
-		const int64_t est_cost = static_cast<int64_t>(vp.dist) * 800 + 160000;
+		/* Realistic-but-cautious estimate aligned with builder (actual tiles*350+120k,
+		 * ~2.7*dist tiles typical). Builder can attempt+rollback if short. */
+		const int64_t est_cost = static_cast<int64_t>(vp.dist) * 950 + 130000;
 		ss << "    {\"origin_id\": " << (int)vp.src->index.base()
 		   << ", \"dest_id\": " << (int)vp.dst->index.base()
 		   << ", \"dist\": " << vp.dist
@@ -313,7 +315,7 @@ std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality pe
 		for (const auto &corr : passenger) {
 			if (!first_pp) ss << ",\n";
 			first_pp = false;
-			const int64_t est_cost = static_cast<int64_t>(corr.distance) * 1100 + 170000;
+			const int64_t est_cost = static_cast<int64_t>(corr.distance) * 950 + 130000;
 			ss << "    {\"origin_id\": " << (int)corr.town_a.base()
 			   << ", \"dest_id\": " << (int)corr.town_b.base()
 			   << ", \"dist\": " << corr.distance
