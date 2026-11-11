@@ -543,7 +543,7 @@ static uint CountIndustriesInCatchment(TileIndex site, Axis ax, uint tracks, uin
 static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis preferred_axis, uint tracks, uint length)
 {
 	StationSiteResult best;
-	const int search_radius = 8;
+	const int search_radius = 12;
 	uint best_hub = 0;
 	int best_r = INT_MAX;
 
@@ -949,15 +949,24 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	}
 
 	auto find_site = [&](TileIndex tile) {
+		auto try_build = [&](TileIndex t) {
+			StationSiteResult r;
+			for (uint tracks : {2u, 1u}) {
+				for (uint len = want_len; len >= 3; len--) {
+					r = FindStationSiteNearIndustry(t, pref_axis, tracks, len);
+					if (r.success) return r;
+				}
+			}
+			return r;
+		};
 		StationSiteResult s = FindExistingRailStation(decision.company, tile, 16);
 		if (s.success) return s;
-		for (uint tracks : {2u, 1u}) {
-			for (uint len = want_len; !s.success && len >= 3; len--) {
-				s = FindStationSiteNearIndustry(tile, pref_axis, tracks, len);
-			}
-			if (s.success) return s;
-		}
-		return s;
+		s = try_build(tile);
+		if (s.success) return s;
+		/* Wider fallback: reuse a nearby hub/station in larger radius. */
+		s = FindExistingRailStation(decision.company, tile, 24);
+		if (s.success) return s;
+		return StationSiteResult{};
 	};
 	StationSiteResult site_a = find_site(tile_a);
 	StationSiteResult site_b = find_site(tile_b);
