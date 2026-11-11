@@ -327,6 +327,8 @@ static bool FindDirectionalRailPath(
 			// so probe further than the visible width and log every refusal.
 			if (tt == TileType::Water) {
 				if (in_dx != dxs[i] || in_dy != dys[i]) { rej("water-turn"); continue; } // bridge must be straight
+				/* Bridge ramp must follow a straight rail tile: no turning onto a bridge. */
+				if (cur.last_turn_dir != 0) { rej("bridge-after-turn"); continue; }
 				TileIndex bridge_dest = INVALID_TILE;
 				for (int blen = 2; blen <= 12; blen++) {
 					TileIndex probe = TileXY(cx + dxs[i] * blen, cy + dys[i] * blen);
