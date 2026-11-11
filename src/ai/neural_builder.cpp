@@ -1371,6 +1371,8 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	this->pending.is_passenger = (decision.action == "BUILD_PASSENGER");
 	this->pending.site_a = site_a.site;
 	this->pending.site_b = site_b.site;
+	this->pending.site_a_existing = site_a.existing;
+	this->pending.site_b_existing = site_b.existing;
 	this->pending.throat_a = a_exit_portal;
 	this->pending.throat_b = b_exit_portal;
 	this->pending.exit_a = a_exit_portal;
@@ -1664,33 +1666,49 @@ void NeuralBuilder::RollbackPendingBuild()
 	}
 
 	/* Best-effort: remove rail stations and throat rails built for this attempt. */
-	auto cleanup_station = [&](TileIndex site) {
+	auto cleanup_station = [&](TileIndex site, bool existing) {
 		if (!IsValidTile(site)) return;
 		const uint len = std::max<uint>(1, this->pending.platform_length);
 		const uint trk = std::max<uint>(1, this->pending.tracks);
 		const bool ax = this->pending.platform_axis_x;
 		const TileIndex end = ax ? TileAddXY(site, (int)len - 1, (int)trk - 1)
 		                         : TileAddXY(site, (int)trk - 1, (int)len - 1);
-		UpdateSignalsInBuffer();
-		Command<Commands::RemoveFromRailStation>::Do(flags, site, end, false);
-		/* Throat/stray rail cleanup: generous box around station (±5 along axis, ±(tracks+1) perp). */
+		if (!existing) {
+			UpdateSignalsInBuffer();
+			Command<Commands::RemoveFromRailStation>::Do(flags, site, end, false);
+			/* Remove any leftover station tiles the command missed. */
+			for (uint a = 0; a < len; a++) {
+				for (uint b = 0; b < trk; b++) {
+					const TileIndex t = ax ? TileAddXY(site, (int)a, (int)b) : TileAddXY(site, (int)b, (int)a);
+					if (!IsValidTile(t)) continue;
+					if (GetTileType(t) == TileType::Station) {
+						UpdateSignalsInBuffer();
+						Command<Commands::LandscapeClear>::Do(flags, t);
+					}
+				}
+			}
+		}
+		/* Throat/stray rail cleanup: generous box around station (±5 along axis, ±(tracks+1) perp).
+		 * Skip Station tiles to avoid damaging an existing/reused station. */
 		const int ax_len = (int)len + 5;
 		const int pr_len = (int)trk + 2;
 		for (int a = -5; a <= ax_len; a++) {
 			for (int p = -pr_len; p <= pr_len; p++) {
 				const TileIndex t = ax ? TileAddXY(site, a, p) : TileAddXY(site, p, a);
 				if (!IsValidTile(t)) continue;
-				if (GetTileType(t) != TileType::Railway) continue;
+				const TileType tt = GetTileType(t);
+				if (tt != TileType::Railway) continue;
 				UpdateSignalsInBuffer();
 				for (int trb = 0; trb < 6; trb++) {
 					Command<Commands::RemoveRail>::Do(flags, t, static_cast<Track>(trb));
 				}
+				UpdateSignalsInBuffer();
 			}
 		}
 		UpdateSignalsInBuffer();
 	};
-	cleanup_station(this->pending.site_a);
-	cleanup_station(this->pending.site_b);
+	cleanup_station(this->pending.site_a, this->pending.site_a_existing);
+	cleanup_station(this->pending.site_b, this->pending.site_b_existing);
 
 	AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ROLLBACK",
 		"best-effort removed corridor rails, stations and throat area (build_failed cleanup)");

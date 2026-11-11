@@ -88,6 +88,8 @@ private:
 		bool is_passenger = false;
 		TileIndex site_a = INVALID_TILE;
 		TileIndex site_b = INVALID_TILE;
+		bool site_a_existing = false;
+		bool site_b_existing = false;
 		TileIndex throat_a = INVALID_TILE;
 		TileIndex throat_b = INVALID_TILE;
 		StationID station_a = StationID::Invalid();
