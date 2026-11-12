@@ -84,6 +84,8 @@ std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality pe
 			   << ", \"max_loan\": " << max_loan_eff
 			   << ", \"available\": " << self_available
 			   << ", \"infinite_money\": " << (_settings_game.difficulty.infinite_money ? "true" : "false")
+			   << ", \"built_freight_lines\": " << NeuralBuilder::GetInstance().GetBuiltFreightRouteCount()
+			   << ", \"built_passenger_lines\": " << NeuralBuilder::GetInstance().GetBuiltPassengerRouteCount()
 			   << "},\n";
 		}
 	}

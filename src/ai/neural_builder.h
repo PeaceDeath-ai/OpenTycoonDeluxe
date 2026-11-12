@@ -27,6 +27,12 @@ public:
 	/** @return Number of routes dispatched to construction since start. */
 	uint32_t GetBuiltRouteCount() const { return this->built_route_count; }
 
+	/** @return Number of finished passenger lines (for brain balance). */
+	uint32_t GetBuiltPassengerRouteCount() const { return this->built_passenger_count; }
+
+	/** @return Number of finished freight lines (for brain balance). */
+	uint32_t GetBuiltFreightRouteCount() const { return this->built_freight_count; }
+
 	/**
 	 * @return True when this industry pair already has a materialized loop,
 	 *         so the model is not offered it again.
@@ -144,6 +150,10 @@ private:
 
 	std::string last_decision_text = "No strategic orders issued yet.";
 	uint32_t built_route_count = 0;
+	/** Finished lines per kind: the brain balances them so a company that
+	 *  only runs freight still serves its towns. */
+	uint32_t built_passenger_count = 0;
+	uint32_t built_freight_count = 0;
 
 	bool HasUnfinishedRoute(CompanyID company) const;
 };

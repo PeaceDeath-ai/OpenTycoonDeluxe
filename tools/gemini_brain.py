@@ -50,7 +50,8 @@ You receive a JSON world snapshot. Your ONLY job is to pick ONE profitable
 pair of nodes (or answer HOLD).
 
 Inputs offered:
-- "self": your finances {money, loan, max_loan, available, infinite_money}. "available" = cash you can
+- "self": your finances {money, loan, max_loan, available, infinite_money,
+  built_freight_lines, built_passenger_lines}. "available" = cash you can
   deploy now (money + remaining loan headroom). NEVER pick a pair you cannot fund.
   If infinite_money==true the budget is unlimited: never answer HOLD for money reasons.
 - "valid_pairs": freight, origin = producing industry, dest = consuming industry.
@@ -71,6 +72,9 @@ Rules:
 - If valid_pairs is empty, or every freight pair is BLOCKED, you MUST pick an
   affordable pair from passenger_pairs instead of answering HOLD (if any affordable).
 - Prefer passengers when two towns are close and nearby freight is BLOCKED or unaffordable.
+- BALANCE THE NETWORK: if built_passenger_lines is well below built_freight_lines,
+  answer BUILD_PASSENGER for this round even when a freight pair is also affordable.
+  A company that only runs freight never serves its towns.
 - If recent_construction_feedback marks a pair as BLOCKED, never pick it again.
 - tracks: 2 for a two-way line, 1 if money is tight (default 1).
 - platform_length follows the haul: 3 for short hops, 4 for 90-150 tiles,
@@ -267,6 +271,13 @@ def local_decide(world):
     aff_f = [c for c in freight if c[4]]
     aff_p = [c for c in pax if c[4]]
 
+    # Balance the network: a company that only runs freight never serves its
+    # towns. If the passenger network lags behind the freight network, take a
+    # passenger line even when a freight line is also affordable.
+    built_f = int(self_info.get("built_freight_lines") or 0)
+    built_p = int(self_info.get("built_passenger_lines") or 0)
+    pax_deficit = built_f - built_p
+
     def hub_bonus(o, d, kind):
         if kind != "freight":
             return 0
@@ -279,7 +290,10 @@ def local_decide(world):
         return sorted(lst, key=lambda c: (c[3], c[2] + hub_bonus(c[0], c[1], c[5]), c[2]))[0]
 
     choice = None
-    if aff_f:
+    if aff_p and pax_deficit >= 1:
+        # Passenger network is behind: build a passenger line now.
+        choice = pick(aff_p)
+    elif aff_f:
         choice = pick(aff_f)
     elif aff_p:
         choice = pick(aff_p)

@@ -590,6 +590,43 @@ static int TileFlatLevel(TileIndex t)
 /* Diagnostics: rejection breakdown of the last station site search. */
 static uint g_station_rej_notflat = 0, g_station_rej_blocked = 0, g_station_rej_portal = 0,
 			   g_station_rej_catchment = 0, g_station_rej_ok = 0;
+static uint g_station_rej_ind = 0, g_station_rej_water = 0, g_station_rej_station = 0;
+static uint g_station_rej_considered = 0;
+
+/**
+ * Compact ASCII map of the terrain around a tile.
+ * Shows exactly what the station plot has to fight: water, houses, roads,
+ * industry. Without it a rejected plot is just a number.
+ */
+static std::string TerrainNeighbourhood(TileIndex centre, int radius)
+{
+	auto ch = [](TileIndex t) -> char {
+		switch (GetTileType(t)) {
+			case TileType::Clear: return '.';
+			case TileType::Water: return '~';
+			case TileType::Road: return '=';
+			case TileType::House: return 'h';
+			case TileType::Industry: return 'I';
+			case TileType::Station: return 'S';
+			case TileType::Railway: return 'R';
+			case TileType::Trees: return 't';
+			case TileType::TunnelBridge: return 'B';
+			default: return '?';
+		}
+	};
+	std::string out;
+	const int cx = (int)TileX(centre), cy = (int)TileY(centre);
+	for (int dy = -radius; dy <= radius; dy++) {
+		for (int dx = -radius; dx <= radius; dx++) {
+			const int px = cx + dx, py = cy + dy;
+			if (px < 0 || py < 0) { out += ' '; continue; }
+			const TileIndex t = TileXY((uint)px, (uint)py);
+			out += IsValidTile(t) ? ch(t) : ' ';
+		}
+		out += '\n';
+	}
+	return out;
+}
 
 /** @return True when the target tile falls inside the station catchment
  *  (CA_UNMODIFIED = 4 tiles around every platform tile). A station that cannot
@@ -656,7 +693,9 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 	 * says "a_ok=0" and the real blocker stays invisible. The counters cover
 	 * every candidate plot of this one search. */
 	static uint rej_notflat = 0, rej_blocked = 0, rej_portal = 0, rej_catchment = 0, rej_ok = 0;
+	static uint rej_ind = 0, rej_water = 0, rej_station = 0, rej_considered = 0;
 	rej_notflat = rej_blocked = rej_portal = rej_catchment = rej_ok = 0;
+	rej_ind = rej_water = rej_station = rej_considered = 0;
 
 	// Search in expanding rings around the industry, but pick the best hub plot.
 	for (int r = 2; r <= search_radius; r++) {
@@ -666,7 +705,7 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 
 				TileIndex candidate = ind_tile + TileDiffXY(dx, dy);
 				if (!IsValidTile(candidate)) continue;
-
+				g_station_rej_considered++;
 				// Try preferred axis first, then fallback
 				Axis axes[2] = { preferred_axis, (preferred_axis == Axis::X) ? Axis::Y : Axis::X };
 				for (Axis ax : axes) {
@@ -692,7 +731,13 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 							 * EVERY plot. They only cost rating points, which the
 							 * scoring below accounts for. Industries and water are
 							 * never demolished. */
-							if (tt == TileType::Industry || tt == TileType::Water || tt == TileType::Station) { ok = false; blocked_bad = true; break; }
+							if (tt == TileType::Industry) { ok = false; blocked_bad = true; rej_ind++; break; }
+							if (tt == TileType::Water) { ok = false; blocked_bad = true; rej_water++; break; }
+							if (tt == TileType::Station) { ok = false; blocked_bad = true; rej_station++; break; }
+							/* The tile the station must serve (industry tile or
+							 * town centre) must survive: bulldozing it destroys
+							 * the industry or the town itself. */
+							if (t == ind_tile) { ok = false; blocked_bad = true; break; }
 							if (tt == TileType::House || tt == TileType::Road) houses++;
 							if (IsSteepSlope(GetTileSlope(t))) { ok = false; flat_bad = true; break; }
 							const int lvl = TileFlatLevel(t);
@@ -709,7 +754,7 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 					 * The portal tiles must share the platform level, otherwise the
 					 * rail cannot leave the platform. */
 					uint portal_houses = 0;
-					if (!PortalEndsBuildable(candidate, ax, tracks, length, true, level, &portal_houses)) { rej_portal++; continue; }
+					if (!PortalEndsBuildable(candidate, ax, tracks, length, false, level, &portal_houses)) { rej_portal++; continue; }
 					houses += portal_houses;
 
 					/* The whole point of the station is to collect from this
@@ -745,6 +790,10 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 	g_station_rej_portal = rej_portal;
 	g_station_rej_catchment = rej_catchment;
 	g_station_rej_ok = rej_ok;
+	g_station_rej_ind = rej_ind;
+	g_station_rej_water = rej_water;
+	g_station_rej_station = rej_station;
+	g_station_rej_considered = rej_considered;
 	return best;
 }
 
@@ -770,8 +819,11 @@ static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len
 				const TileIndex pt = TileXY((uint)px, (uint)py);
 				if (!IsValidTile(pt)) return false;
 				if (IsSteepSlope(GetTileSlope(pt))) return false;
-				if (level >= 0 && TileFlatLevel(pt) != level) return false;
-				if (require_flat && !IsTileFlat(pt)) return false;
+				/* The first two tiles off the platform (signal gap and the
+				 * continuation tile) carry the platform's exit rail, so they
+				 * must sit on the platform level. Further out the corridor
+				 * takes over and may descend. */
+				if (level >= 0 && k <= 2 && TileFlatLevel(pt) != level) return false;
 				const TileType ptt = GetTileType(pt);
 				/* Houses and roads in the approach strip are bulldozed by the
 				 * corridor builder (it clears the tile before laying rail).
@@ -1164,7 +1216,12 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			" blocked=" + std::to_string(g_station_rej_blocked) +
 			" portal=" + std::to_string(g_station_rej_portal) +
 			" catchment=" + std::to_string(g_station_rej_catchment) +
-			" ok=" + std::to_string(g_station_rej_ok));
+			" ok=" + std::to_string(g_station_rej_ok) +
+			" | ind=" + std::to_string(g_station_rej_ind) +
+			" water=" + std::to_string(g_station_rej_water) +
+			" station=" + std::to_string(g_station_rej_station) +
+			" considered=" + std::to_string(g_station_rej_considered) +
+			" | around_a:\n" + TerrainNeighbourhood(tile_a, 6));
 		StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
 			"no free station plot near origin/destination");
 		return false;
@@ -2866,6 +2923,11 @@ bool NeuralBuilder::BuildFleetStage()
 	const uint32_t p_hi = std::max(PairKeyId(this->pending.origin_id, pax), PairKeyId(this->pending.dest_id, pax));
 	this->built_pairs.insert({p_lo, p_hi});
 	this->built_route_count++;
+	if (this->pending.is_passenger) {
+		this->built_passenger_count++;
+	} else {
+		this->built_freight_count++;
+	}
 
 	this->pending.stage = BuildStage::Done;
 	this->pending.active = false;
