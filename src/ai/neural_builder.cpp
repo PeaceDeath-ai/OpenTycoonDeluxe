@@ -538,12 +538,21 @@ static bool ClearAndFlattenArea(TileIndex site, uint w, uint h)
 			if (!IsValidTile(t)) return false;
 			TileType tt = GetTileType(t);
 			if (tt == TileType::Industry || tt == TileType::Water) return false;
-			/* Railway tiles MUST be cleared too, otherwise BuildRailStation
-			 * silently fails on a leftover track and the corridor is orphaned. */
-			if (tt != TileType::Clear) {
+			if (tt == TileType::Clear) continue;
+			/* Leftover RAIL must go: BuildRailStation fails silently on it and
+			 * the corridor is orphaned. */
+			if (tt == TileType::Railway) {
 				UpdateSignalsInBuffer();
 				if (!Command<Commands::LandscapeClear>::Do(flags, t).Succeeded()) return false;
+				continue;
 			}
+			/* Houses and roads are cleared by the station command itself
+			 * (CheckFlatLandRailStation). Clearing them here as well would
+			 * burn the company's clearing limit twice and hit the town
+			 * rating penalty twice. A refusal (rating) must not veto the
+			 * whole plot: let the station command report the real error. */
+			UpdateSignalsInBuffer();
+			Command<Commands::LandscapeClear>::Do(flags, t);
 		}
 	}
 	return true;
@@ -562,7 +571,7 @@ struct StationSiteResult {
 	bool success = false;
 };
 
-static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat, int level);
+static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat, int level, uint *houses_out);
 
 /**
  * Level (height) a tile reaches when flattened to its highest corner.
@@ -640,6 +649,7 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 	StationSiteResult best;
 	const int search_radius = 12;
 	uint best_hub = 0;
+	uint best_houses = UINT_MAX;
 	int best_r = INT_MAX;
 
 	/* Diagnostics: why did the search fail? Without this the REJECT log only
@@ -670,15 +680,20 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 					bool ok = true;
 					bool flat_bad = false, blocked_bad = false;
 					int level = -1;
+					uint houses = 0;
 					for (uint iy = 0; iy < h && ok; iy++) {
 						for (uint ix = 0; ix < w && ok; ix++) {
 							TileIndex t = candidate + TileDiffXY(ix, iy);
 							if (!IsValidTile(t)) { ok = false; break; }
 							TileType tt = GetTileType(t);
-							/* Avoid houses/roads on the station footprint: near towns they break
-							 * portal alignment and cause pathing/build glitches. */
-							if (tt == TileType::Industry || tt == TileType::Water || tt == TileType::Station ||
-									tt == TileType::House || tt == TileType::Road) { ok = false; blocked_bad = true; break; }
+							/* Houses and roads are bulldozed by the station command
+							 * itself (CheckFlatLandRailStation clears the plot), so
+							 * they must not veto the plot — near a town they cover
+							 * EVERY plot. They only cost rating points, which the
+							 * scoring below accounts for. Industries and water are
+							 * never demolished. */
+							if (tt == TileType::Industry || tt == TileType::Water || tt == TileType::Station) { ok = false; blocked_bad = true; break; }
+							if (tt == TileType::House || tt == TileType::Road) houses++;
 							if (IsSteepSlope(GetTileSlope(t))) { ok = false; flat_bad = true; break; }
 							const int lvl = TileFlatLevel(t);
 							if (level < 0) level = lvl; else if (level != lvl) { ok = false; flat_bad = true; break; }
@@ -693,7 +708,9 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 					 * Without this the corridor is glued straight onto the platform.
 					 * The portal tiles must share the platform level, otherwise the
 					 * rail cannot leave the platform. */
-					if (!PortalEndsBuildable(candidate, ax, tracks, length, true, level)) { rej_portal++; continue; }
+					uint portal_houses = 0;
+					if (!PortalEndsBuildable(candidate, ax, tracks, length, true, level, &portal_houses)) { rej_portal++; continue; }
+					houses += portal_houses;
 
 					/* The whole point of the station is to collect from this
 					 * industry: reject plots that fall outside its catchment. */
@@ -702,9 +719,12 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 
 					/* Prefer a plot that also covers other nearby enterprises:
 					 * one shared station beats spawning duplicates for the next
-					 * link in a production chain. */
+					 * link in a production chain. Plots that bulldoze fewer
+					 * houses win ties: the town rating is a real cost. */
 					const uint hub = CountIndustriesInCatchment(candidate, ax, tracks, length);
-					const bool better = !best.success || (hub > best_hub) || (hub == best_hub && r < best_r);
+					const bool better = !best.success || (hub > best_hub) ||
+						(hub == best_hub && houses < best_houses) ||
+						(hub == best_hub && houses == best_houses && r < best_r);
 					if (better) {
 						best.site = candidate;
 						best.axis = ax;
@@ -712,6 +732,7 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 						best.plat_len = length;
 						best.success = true;
 						best_hub = hub;
+						best_houses = houses;
 						best_r = r;
 					}
 				}
@@ -731,11 +752,14 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
  *  signal-gap straight, and one more dry tile beyond, otherwise no corridor
  *  can approach along the axis.
  *  @param level Platform level; the portal tiles must sit on it, otherwise the
- *  rail cannot leave the platform. -1 disables the level check. */
-static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat, int level = -1)
+ *  rail cannot leave the platform. -1 disables the level check.
+ *  @param houses_out Receives the number of houses/roads in the portal strip
+ *  (they get bulldozed by the corridor builder). */
+static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat, int level, uint *houses_out)
 {
 	const int bx = (int)TileX(site);
 	const int by = (int)TileY(site);
+	uint houses = 0;
 	for (uint t = 0; t < tracks; t++) {
 		for (int k = 1; k <= 4; k++) {
 			for (int side = -1; side <= 1; side += 2) {
@@ -749,13 +773,15 @@ static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len
 				if (level >= 0 && TileFlatLevel(pt) != level) return false;
 				if (require_flat && !IsTileFlat(pt)) return false;
 				const TileType ptt = GetTileType(pt);
-				/* Portals/throats must not cross houses or roads (common near towns):
-				 * otherwise approach tracks get misaligned or fail to build. */
-				if (ptt == TileType::Industry || ptt == TileType::Water || ptt == TileType::Station ||
-						ptt == TileType::House || ptt == TileType::Road) return false;
+				/* Houses and roads in the approach strip are bulldozed by the
+				 * corridor builder (it clears the tile before laying rail).
+				 * Only water, industries and existing stations are fatal. */
+				if (ptt == TileType::Industry || ptt == TileType::Water || ptt == TileType::Station) return false;
+				if (ptt == TileType::House || ptt == TileType::Road) houses++;
 			}
 		}
 	}
+	if (houses_out != nullptr) *houses_out = houses;
 	return true;
 }
 
@@ -890,7 +916,7 @@ static StationSiteResult FindExistingRailStation(CompanyID company, TileIndex in
 		cand.success = true;
 
 		/* An existing station glued to an industry/town is a dead end for the loop. */
-		if (!PortalEndsBuildable(cand.site, cand.axis, cand.tracks, cand.plat_len, false)) continue;
+		if (!PortalEndsBuildable(cand.site, cand.axis, cand.tracks, cand.plat_len, false, -1, nullptr)) continue;
 
 		const int cand_tracks = (int)cand.tracks;
 		/* Prefer a station that already acts as a hub (covers more enterprises),
