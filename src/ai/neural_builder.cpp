@@ -2588,23 +2588,22 @@ bool NeuralBuilder::BuildDepotStage()
 			/* The corner must connect the shed side with the corridor end that
 			 * leads towards the loading station (to_next).
 			 *
-			 * Every corner piece has exactly two exits (see
-			 * _track_exitdir_to_trackdir):
-			 *   Upper = {NE, NW}, Lower = {SE, SW},
-			 *   Left  = {SW, NW}, Right = {NE, SE}.
-			 * The pair {to_depot, to_next} therefore selects exactly one
-			 * piece. Laying the other one (the old code laid BOTH) sent the
-			 * train to the unloading station first: it loaded there by
-			 * mistake and stood still forever. */
+			 * The test has to look at the CANDIDATE alone: the corridor tile
+			 * already carries its straight track, so testing the union of the
+			 * bits would be satisfied by that straight piece and pick a corner
+			 * that hooks the shed to the WRONG side of the line. The train then
+			 * leaves the shed and hits the end of the rail — exactly the
+			 * "line_end_no_track" loop at the depot. */
 			Track corner = Track::Invalid;
 			{
-				auto exits_of = [](Track t, int &d1, int &d2) {
-					d1 = d2 = -1;
+				/* The two exits of a corner piece, as diag directions. */
+				auto exits_of = [](Track t, int &e1, int &e2) {
+					e1 = e2 = -1;
 					int n = 0;
 					const DiagDirection dirs[4] = {DiagDirection::NE, DiagDirection::SE, DiagDirection::SW, DiagDirection::NW};
 					for (int i = 0; i < 4; i++) {
 						if (TrackExitdirToTrackdir(t, dirs[i]) == Trackdir::Invalid) continue;
-						if (n == 0) d1 = (int)dirs[i]; else if (n == 1) d2 = (int)dirs[i];
+						if (n == 0) e1 = (int)dirs[i]; else if (n == 1) e2 = (int)dirs[i];
 						n++;
 					}
 					return n;
@@ -2612,9 +2611,8 @@ bool NeuralBuilder::BuildDepotStage()
 				for (Track cand : {Track::Upper, Track::Lower, Track::Left, Track::Right}) {
 					int e1 = -1, e2 = -1;
 					if (exits_of(cand, e1, e2) != 2) continue;
-					const bool has_depot = (e1 == (int)to_depot || e2 == (int)to_depot);
-					const bool has_next = (e1 == (int)to_next || e2 == (int)to_next);
-					if (!has_depot || !has_next) continue;
+					if (e1 != (int)to_depot && e2 != (int)to_depot) continue;
+					if (e1 != (int)to_next && e2 != (int)to_next) continue;
 					corner = cand;
 					break;
 				}
