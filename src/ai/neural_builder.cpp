@@ -1153,8 +1153,14 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			const auto &rvi = e->VehInfo<RailVehicleInfo>();
 			if (!rvi.railtypes.Test(target_rt)) continue;
 			if (rvi.railveh_type != RailVehicleType::Wagon) { has_loco = true; continue; }
-			if (!e->CanCarryCargo()) continue;
-			if (want_cargo == INVALID_CARGO ||
+			/* A passenger coach has NO cargo capacity (passengers travel by a
+			 * separate mechanism), so CanCarryCargo() is false for it. Judge the
+			 * wagon by its default cargo type instead — that is what it really
+			 * transports. */
+			const CargoType default_cargo = e->GetDefaultCargoType();
+			if (want_cargo == INVALID_CARGO) {
+				if (e->CanCarryCargo()) has_wagon = true;
+			} else if (default_cargo == want_cargo ||
 					GetUnionOfArticulatedRefitMasks(e->index, true).Test(want_cargo)) {
 				has_wagon = true;
 			}
@@ -1189,8 +1195,14 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			const auto &rvi = e->VehInfo<RailVehicleInfo>();
 			if (!rvi.railtypes.Test(target_rt)) continue;
 			if (rvi.railveh_type != RailVehicleType::Wagon) { has_loco = true; continue; }
-			if (!e->CanCarryCargo()) continue;
-			if (want_cargo == INVALID_CARGO ||
+			/* A passenger coach has NO cargo capacity (passengers travel by a
+			 * separate mechanism), so CanCarryCargo() is false for it. Judge the
+			 * wagon by its default cargo type instead — that is what it really
+			 * transports. */
+			const CargoType default_cargo = e->GetDefaultCargoType();
+			if (want_cargo == INVALID_CARGO) {
+				if (e->CanCarryCargo()) has_wagon = true;
+			} else if (default_cargo == want_cargo ||
 					GetUnionOfArticulatedRefitMasks(e->index, true).Test(want_cargo)) {
 				has_wagon = true;
 			}
@@ -2818,13 +2830,21 @@ bool NeuralBuilder::BuildFleetStage()
 			if (loco == EngineID::Invalid()) loco = e->index;
 			continue;
 		}
-		if (!e->CanCarryCargo()) continue;
+		/* A passenger coach has NO cargo capacity (passengers travel by a
+		 * separate mechanism), so CanCarryCargo() is false for it. Judge the
+		 * wagon by its default cargo type instead — that is what it really
+		 * transports. */
+		const CargoType default_cargo = e->GetDefaultCargoType();
+		const bool hauls_wanted = (freight_cargo != INVALID_CARGO) &&
+			(default_cargo == freight_cargo ||
+			 GetUnionOfArticulatedRefitMasks(e->index, true).Test(freight_cargo));
 		/* A wagon must actually be able to haul this cargo. Picking the first
 		 * refittable wagon blindly launched coal trains with livestock vans,
 		 * which then waited forever for cargo the origin never produces. */
-		if (freight_cargo != INVALID_CARGO && GetUnionOfArticulatedRefitMasks(e->index, true).Test(freight_cargo)) {
+		if (hauls_wanted) {
 			if (wagon == EngineID::Invalid()) wagon = e->index;
-		} else if (freight_cargo == INVALID_CARGO && fallback_wagon == EngineID::Invalid()) {
+		} else if (freight_cargo == INVALID_CARGO && e->CanCarryCargo() &&
+				fallback_wagon == EngineID::Invalid()) {
 			fallback_wagon = e->index;
 		}
 	}
