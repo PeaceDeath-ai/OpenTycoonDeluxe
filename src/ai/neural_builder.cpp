@@ -229,8 +229,9 @@ static bool FindDirectionalRailPath(
 
 	bool found = false;
 	DirPfNode best_goal;
-	bool have_alt_goal = false;
-	DirPfNode alt_goal; // fallback: reached goal tile but arrival vector mismatched
+	/* Diagnostics: how many times the goal was reached with a wrong arrival vector. */
+	static uint32_t g_pf_goal_mismatch = 0;
+	g_pf_goal_mismatch = 0;
 	/* Budget must scale with the corridor itself, not only with the map size:
 	 * a 300-tile alpine detour needs far more expansions than a 300-tile flat
 	 * run, and the map-scale factor alone ran out at 240000 nodes on 1024x1024.
@@ -256,20 +257,20 @@ static bool FindDirectionalRailPath(
 		}
 
 		if (cur.tile == goal_tile) {
-			// If goal_next is specified, verify arrival vector matches
+			/* The corridor must arrive at the goal portal ALONG the platform axis:
+			 * the portal tile already carries a straight rail on that axis, and a
+			 * perpendicular arrival would need a second straight on the same tile
+			 * — a diamond crossing that tears the ring apart.
+			 * A wrong arrival is NOT a valid fallback: it used to be accepted as
+			 * "alt_goal" and produced exactly those broken rings. The node is
+			 * discarded and the search continues looking for a proper arrival. */
 			if (goal_next != INVALID_TILE && cur.prev != INVALID_TILE) {
 				int arr_dx = (int)TileX(cur.tile) - (int)TileX(cur.prev);
 				int arr_dy = (int)TileY(cur.tile) - (int)TileY(cur.prev);
 				int req_dx = (int)TileX(goal_next) - (int)TileX(goal_tile);
 				int req_dy = (int)TileY(goal_next) - (int)TileY(goal_tile);
 				if (arr_dx != req_dx || arr_dy != req_dy) {
-					/* Goal reached but arrival vector differs from requested portal
-					 * direction. Keep the cheapest such arrival as a fallback so a
-					 * full-budget search doesn't fail with stuck==goal/dist=0. */
-					if (!have_alt_goal || cur.g_cost < alt_goal.g_cost) {
-						alt_goal = cur;
-						have_alt_goal = true;
-					}
+					g_pf_goal_mismatch++;
 					continue;
 				}
 			}
@@ -456,10 +457,6 @@ static bool FindDirectionalRailPath(
 		}
 	}
 
-	if (!found && have_alt_goal) {
-		best_goal = alt_goal;
-		found = true;
-	}
 	if (!found) return false;
 
 	// Reconstruct path
@@ -479,8 +476,11 @@ static bool FindDirectionalRailPath(
 	/* Remove self-intersections. The A* state is (tile, prev, last_turn), so it
 	 * may legitimately visit the SAME tile twice through different directions.
 	 * The corridor would then need two different pieces on that tile — a
-	 * diamond crossing (CROSS_GUARD) that tears the ring apart. Cutting the
-	 * cycle keeps the path connected and the topology simple. */
+	 * diamond crossing (CROSS_GUARD) that tears the ring apart.
+	 * Cutting the cycle keeps the path connected and the topology simple.
+	 * The START (portal) and the GOAL (portal) MUST survive: the repeated tile
+	 * itself is kept exactly once and the loop body between the two visits is
+	 * dropped, so the corridor still starts and ends at the right portals. */
 	{
 		std::unordered_map<uint32_t, size_t> seen;
 		size_t i = 0;
@@ -492,25 +492,23 @@ static bool FindDirectionalRailPath(
 				continue;
 			}
 			const size_t j = it->second;
-			/* A cut at the very first tile would change the departure direction
-			 * out of the portal — not allowed, the portal rail is fixed. */
-			if (j == 0 || j + 1 >= out_path.size()) {
-				seen.erase(out_path[i].base());
-				i++;
+			if (j == 0) {
+				/* The START tile is repeated later. Keep the start (it carries the
+				 * portal rail) and cut the loop that departs from it. */
+				if (i + 1 >= out_path.size()) break;
+				for (size_t k = 1; k <= i; k++) seen.erase(out_path[k].base());
+				out_path.erase(out_path.begin() + 1, out_path.begin() + i + 1);
+				i = 1;
 				continue;
 			}
-			/* The splice must stay valid: no immediate backtrack and no
-			 * duplicated neighbour. */
-			if (out_path[j - 1] == out_path[j + 1]) {
-				seen.erase(out_path[i].base());
-				i++;
-				continue;
-			}
-			for (size_t k = j + 1; k <= i; k++) seen.erase(out_path[k].base());
-			out_path.erase(out_path.begin() + j + 1, out_path.begin() + i + 1);
+			/* Keep the LAST occurrence (out_path[i] == out_path[j]) so the goal
+			 * survives; drop the loop body between them. */
+			for (size_t k = j + 1; k < i; k++) seen.erase(out_path[k].base());
+			out_path.erase(out_path.begin() + j + 1, out_path.begin() + i);
 			i = j + 1;
 		}
 	}
+	if (out_path.empty()) return false;
 	return out_path.size() >= 2;
 }
 
@@ -1205,10 +1203,24 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	/* The throat connector tiles (gap/cont) already carry the platform-axis rail.
 	 * A corridor that wanders over them would lay a perpendicular straight on top
 	 * of that rail — a diamond crossing that tears the ring. They are not path
-	 * endpoints (only the four *portal* tiles are), so block them explicitly. */
-	for (TileIndex t : {a_exit_gap, a_exit_cont, b_entry_gap, b_entry_cont,
-	                    b_exit_gap, b_exit_cont, a_entry_gap, a_entry_cont}) {
-		ignored.insert(t.base());
+	 * endpoints (only the four *portal* tiles are), so block them explicitly.
+	 * All rows are blocked: the 2-track throat lays a merge curve on the side
+	 * rows, which is just as incompatible with a crossing corridor. */
+	for (TileIndex end : {a_front, a_rear}) {
+		for (uint r = 0; r < site_a.tracks; r++) {
+			ignored.insert(portal_tile(end, site_a.axis, 1, r).base());
+			ignored.insert(portal_tile(end, site_a.axis, 2, r).base());
+			ignored.insert(portal_tile(end, site_a.axis, -1, r).base());
+			ignored.insert(portal_tile(end, site_a.axis, -2, r).base());
+		}
+	}
+	for (TileIndex end : {b_front, b_rear}) {
+		for (uint r = 0; r < site_b.tracks; r++) {
+			ignored.insert(portal_tile(end, site_b.axis, 1, r).base());
+			ignored.insert(portal_tile(end, site_b.axis, 2, r).base());
+			ignored.insert(portal_tile(end, site_b.axis, -1, r).base());
+			ignored.insert(portal_tile(end, site_b.axis, -2, r).base());
+		}
 	}
 
 	// Path 1: Outbound corridor (A exit row_out -> B entry row_out)
@@ -2034,7 +2046,6 @@ bool NeuralBuilder::BuildOneTileStage()
 					Command<Commands::LandscapeClear>::Do(flags, t);
 				}
 			};
-
 			/* Refuse to stack a new span on an existing one: check the whole
 			 * straight line between the ramps for any bridge/tunnel deck. */
 			bool span_blocked = (GetTileType(cur) == TileType::TunnelBridge ||
@@ -2319,23 +2330,87 @@ bool NeuralBuilder::BuildDepotStage()
 			if (!res.Succeeded()) continue;
 
 			/* AdmiralAI: hook the shed to the line through the tile in front of
-			 * it. A through track plus two more bits must form a legal
-			 * TRACK_BIT_3WAY_*, and some geometries only accept one of the two
-			 * curves вЂ” a single successful curve is enough to leave the shed.
-			 * Both failing means the depot is severed: tear it down so the
-			 * locomotive never spins in place, and keep looking. */
-			UpdateSignalsInBuffer();
-			TileIndex drag_a = adj, drag_b = adj;
-			const Track curve_a = SimulateDragTrack(p_tile, track_tile, drag_a);
-			const Track curve_b = SimulateDragTrack(n_tile, track_tile, drag_b);
-			const bool ok_a = Command<Commands::BuildRail>::Do(flags, track_tile, this->pending.rail_type, curve_a, true).Succeeded();
-			const bool ok_b = Command<Commands::BuildRail>::Do(flags, track_tile, this->pending.rail_type, curve_b, true).Succeeded();
-			if (!ok_a && !ok_b) {
+			 * it.
+			 *
+			 * The shed must hang off the corridor as a SPUR, and the train must
+			 * leave it towards the loading station (the n_tile side). Only ONE
+			 * corner bit may be added to the corridor tile: the corner has to
+			 * connect the shed side with the corridor side. Adding the wrong
+			 * corner leaves the shed unreachable — the train then reverses
+			 * forever with "line_end_no_track" at the tile next to the depot. */
+			auto dir_between = [](TileIndex from, TileIndex to) -> DiagDirection {
+				const int dx = (int)TileX(to) - (int)TileX(from);
+				const int dy = (int)TileY(to) - (int)TileY(from);
+				if (dx < 0) return DiagDirection::NE;
+				if (dx > 0) return DiagDirection::SW;
+				if (dy > 0) return DiagDirection::SE;
+				return DiagDirection::NW;
+			};
+			const DiagDirection to_depot = dir_between(track_tile, adj);
+			const DiagDirection to_next = dir_between(track_tile, n_tile);
+			const DiagDirection to_prev = dir_between(track_tile, p_tile);
+			/* A shed ON the corridor line is a through-depot, not a spur: the
+			 * train would drive into it on every lap and stop there. */
+			if (to_depot == to_prev || to_depot == to_next) {
+				UpdateSignalsInBuffer();
+				Command<Commands::LandscapeClear>::Do(flags, adj);
+				continue;
+			}
+
+			/* The corner must connect the shed side with the corridor end that
+			 * leads towards the loading station (to_next).
+			 *
+			 * Every corner piece has exactly two exits (see
+			 * _track_exitdir_to_trackdir):
+			 *   Upper = {NE, NW}, Lower = {SE, SW},
+			 *   Left  = {SW, NW}, Right = {NE, SE}.
+			 * The pair {to_depot, to_next} therefore selects exactly one
+			 * piece. Laying the other one (the old code laid BOTH) sent the
+			 * train to the unloading station first: it loaded there by
+			 * mistake and stood still forever. */
+			Track corner = Track::Invalid;
+			{
+				auto exits_of = [](Track t, int &d1, int &d2) {
+					d1 = d2 = -1;
+					int n = 0;
+					const DiagDirection dirs[4] = {DiagDirection::NE, DiagDirection::SE, DiagDirection::SW, DiagDirection::NW};
+					for (int i = 0; i < 4; i++) {
+						if (TrackExitdirToTrackdir(t, dirs[i]) == Trackdir::Invalid) continue;
+						if (n == 0) d1 = (int)dirs[i]; else if (n == 1) d2 = (int)dirs[i];
+						n++;
+					}
+					return n;
+				};
+				for (Track cand : {Track::Upper, Track::Lower, Track::Left, Track::Right}) {
+					int e1 = -1, e2 = -1;
+					if (exits_of(cand, e1, e2) != 2) continue;
+					const bool has_depot = (e1 == (int)to_depot || e2 == (int)to_depot);
+					const bool has_next = (e1 == (int)to_next || e2 == (int)to_next);
+					if (!has_depot || !has_next) continue;
+					corner = cand;
+					break;
+				}
+			}
+			if (corner == Track::Invalid) {
 				UpdateSignalsInBuffer();
 				Command<Commands::LandscapeClear>::Do(flags, adj);
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "DEPOT_BRANCH_FAIL",
-					"no usable throat @" + std::to_string(track_tile.base()) + " curves=" +
-					std::to_string((int)curve_a) + "/" + std::to_string((int)curve_b) + ", plot skipped");
+					"no usable throat @" + std::to_string(track_tile.base()) +
+					" depot=" + std::to_string(adj.base()) +
+					" to_depot=" + std::to_string((int)to_depot) +
+					" to_next=" + std::to_string((int)to_next) +
+					" to_prev=" + std::to_string((int)to_prev) + ", plot skipped");
+				continue;
+			}
+
+			UpdateSignalsInBuffer();
+			const bool laid = Command<Commands::BuildRail>::Do(flags, track_tile, this->pending.rail_type, corner, true).Succeeded();
+			if (!laid) {
+				UpdateSignalsInBuffer();
+				Command<Commands::LandscapeClear>::Do(flags, adj);
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "DEPOT_BRANCH_FAIL",
+					"throat build failed @" + std::to_string(track_tile.base()) +
+					" corner=" + std::to_string((int)corner) + ", plot skipped");
 				continue;
 			}
 
@@ -2344,8 +2419,8 @@ bool NeuralBuilder::BuildDepotStage()
 			prev_corridor = p_tile;
 			next_corridor = n_tile;
 			depot_entrance = entrance;
-			throat_entry = curve_a;
-			throat_exit = curve_b;
+			throat_entry = corner;
+			throat_exit = corner;
 			break;
 		}
 		if (candidate_depot != INVALID_TILE) break;
