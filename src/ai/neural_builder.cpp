@@ -478,34 +478,41 @@ static bool FindDirectionalRailPath(
 	 * The corridor would then need two different pieces on that tile — a
 	 * diamond crossing (CROSS_GUARD) that tears the ring apart.
 	 * Cutting the cycle keeps the path connected and the topology simple.
-	 * The START (portal) and the GOAL (portal) MUST survive: the repeated tile
-	 * itself is kept exactly once and the loop body between the two visits is
-	 * dropped, so the corridor still starts and ends at the right portals. */
+	 * The START (portal) and the GOAL (portal) MUST survive: the loop body
+	 * between the two visits of the same tile is dropped and the repeated
+	 * tile itself is kept exactly once.
+	 *
+	 * The erase ranges are chosen so the path stays geometrically connected:
+	 *   j == 0 (the start repeats): drop tiles 1..i, the survivor p(i+1)
+	 *       still touches p0 because pi == p0.
+	 *   j  > 0: drop tiles j..i-1, the survivor pi still touches p(j-1)
+	 *       because pi == pj.
+	 * Every pass removes at least one tile, so the loop always terminates.
+	 */
 	{
-		std::unordered_map<uint32_t, size_t> seen;
-		size_t i = 0;
-		while (i < out_path.size()) {
-			auto it = seen.find(out_path[i].base());
-			if (it == seen.end()) {
-				seen[out_path[i].base()] = i;
-				i++;
-				continue;
+		bool cut = true;
+		while (cut) {
+			cut = false;
+			std::unordered_map<uint32_t, size_t> seen;
+			for (size_t i = 0; i < out_path.size(); i++) {
+				auto it = seen.find(out_path[i].base());
+				if (it == seen.end()) {
+					seen[out_path[i].base()] = i;
+					continue;
+				}
+				const size_t j = it->second;
+				if (j == 0) {
+					/* The start tile is repeated later: drop the loop and the
+					 * repeated copy, keep the start. */
+					if (i + 1 >= out_path.size()) break;
+					out_path.erase(out_path.begin() + 1, out_path.begin() + i + 1);
+				} else {
+					/* Drop the first copy and the loop body, keep the last. */
+					out_path.erase(out_path.begin() + j, out_path.begin() + i);
+				}
+				cut = true;
+				break;
 			}
-			const size_t j = it->second;
-			if (j == 0) {
-				/* The START tile is repeated later. Keep the start (it carries the
-				 * portal rail) and cut the loop that departs from it. */
-				if (i + 1 >= out_path.size()) break;
-				for (size_t k = 1; k <= i; k++) seen.erase(out_path[k].base());
-				out_path.erase(out_path.begin() + 1, out_path.begin() + i + 1);
-				i = 1;
-				continue;
-			}
-			/* Keep the LAST occurrence (out_path[i] == out_path[j]) so the goal
-			 * survives; drop the loop body between them. */
-			for (size_t k = j + 1; k < i; k++) seen.erase(out_path[k].base());
-			out_path.erase(out_path.begin() + j + 1, out_path.begin() + i);
-			i = j + 1;
 		}
 	}
 	if (out_path.empty()) return false;
@@ -1115,12 +1122,6 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	 * the AI keeps expanding instead of holding for "an affordable pair". */
 	const bool infinite_money = _settings_game.difficulty.infinite_money;
 
-	// Budget check (minimum $80,000)
-	if (!infinite_money && c->money < 80000) {
-		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "HOLD", "Insufficient funds.");
-		return false;
-	}
-
 	// Select best available railtype for freight
 	RailType target_rt = RailType::RAILTYPE_RAIL;
 	for (const Engine *e : Engine::IterateType(VehicleType::Train)) {
@@ -1131,6 +1132,84 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			target_rt = rvi.railtypes.GetNthSetBit(0).value();
 			break;
 		}
+	}
+
+	/* Check the rolling stock BEFORE building anything. A line whose cargo has
+	 * no wagon at all (e.g. a factory that only produces livestock in a set
+	 * without a livestock van) used to be built completely and only then die
+	 * with "No compatible wagon" — hours of track for nothing. */
+	{
+		CargoType want_cargo = INVALID_CARGO;
+		if (decision.action == "BUILD_PASSENGER") {
+			want_cargo = GetCargoTypeByLabel(CT_PASSENGERS);
+		} else if (Industry *ind = Industry::GetIfValid(decision.origin_id)) {
+			for (const auto &p : ind->produced) {
+				if (p.cargo != INVALID_CARGO) { want_cargo = p.cargo; break; }
+			}
+		}
+		bool has_loco = false, has_wagon = false;
+		for (const Engine *e : Engine::IterateType(VehicleType::Train)) {
+			if (!IsEngineBuildable(e->index, VehicleType::Train, decision.company)) continue;
+			const auto &rvi = e->VehInfo<RailVehicleInfo>();
+			if (!rvi.railtypes.Test(target_rt)) continue;
+			if (rvi.railveh_type != RailVehicleType::Wagon) { has_loco = true; continue; }
+			if (!e->CanCarryCargo()) continue;
+			if (want_cargo == INVALID_CARGO ||
+					GetUnionOfArticulatedRefitMasks(e->index, true).Test(want_cargo)) {
+				has_wagon = true;
+			}
+		}
+		if (!has_loco || !has_wagon) {
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "EXEC_REJECT",
+				"no rolling stock for cargo " + std::to_string((int)want_cargo) +
+				" (loco=" + std::to_string(has_loco ? 1 : 0) +
+				" wagon=" + std::to_string(has_wagon ? 1 : 0) + "); line not built");
+			StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
+				"no rolling stock for this cargo");
+			return false;
+		}
+	}
+
+	/* Check the rolling stock BEFORE building anything. A line whose cargo has
+	 * no wagon at all (e.g. a factory that only produces livestock in a set
+	 * without a livestock van) used to be built completely and only then die
+	 * with "No compatible wagon" — hours of track for nothing. */
+	{
+		CargoType want_cargo = INVALID_CARGO;
+		if (decision.action == "BUILD_PASSENGER") {
+			want_cargo = GetCargoTypeByLabel(CT_PASSENGERS);
+		} else if (Industry *ind = Industry::GetIfValid(decision.origin_id)) {
+			for (const auto &p : ind->produced) {
+				if (p.cargo != INVALID_CARGO) { want_cargo = p.cargo; break; }
+			}
+		}
+		bool has_loco = false, has_wagon = false;
+		for (const Engine *e : Engine::IterateType(VehicleType::Train)) {
+			if (!IsEngineBuildable(e->index, VehicleType::Train, decision.company)) continue;
+			const auto &rvi = e->VehInfo<RailVehicleInfo>();
+			if (!rvi.railtypes.Test(target_rt)) continue;
+			if (rvi.railveh_type != RailVehicleType::Wagon) { has_loco = true; continue; }
+			if (!e->CanCarryCargo()) continue;
+			if (want_cargo == INVALID_CARGO ||
+					GetUnionOfArticulatedRefitMasks(e->index, true).Test(want_cargo)) {
+				has_wagon = true;
+			}
+		}
+		if (!has_loco || !has_wagon) {
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "EXEC_REJECT",
+				"no rolling stock for cargo " + std::to_string((int)want_cargo) +
+				" (loco=" + std::to_string(has_loco ? 1 : 0) +
+				" wagon=" + std::to_string(has_wagon ? 1 : 0) + "); line not built");
+			StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
+				"no rolling stock for this cargo");
+			return false;
+		}
+	}
+
+	// Budget check (minimum $80,000)
+	if (!infinite_money && c->money < 80000) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "HOLD", "Insufficient funds.");
+		return false;
 	}
 
 	// Determine corridor vector to align stations
