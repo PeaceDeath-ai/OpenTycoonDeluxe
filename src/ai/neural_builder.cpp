@@ -522,6 +522,13 @@ static TileIndex PlatTile(TileIndex site, Axis ax, int offset)
 	return (ax == Axis::X) ? TileAddXY(site, offset, 0) : TileAddXY(site, 0, offset);
 }
 
+/**
+ * Clear the plot so the station command can build on it.
+ *
+ * The plot tiles must already share one level (the site finder guarantees
+ * that), so no terraforming is needed here — the engine draws the
+ * foundations itself.
+ */
 static bool ClearAndFlattenArea(TileIndex site, uint w, uint h)
 {
 	auto flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
@@ -555,7 +562,25 @@ struct StationSiteResult {
 	bool success = false;
 };
 
-static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat);
+static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat, int level);
+
+/**
+ * Level (height) a tile reaches when flattened to its highest corner.
+ *
+ * The engine builds a station on any non-steep plateau whose tiles share one
+ * level (see CheckBuildableTile: allowed_z must be equal for every tile).
+ * Requiring a perfectly flat plot instead was the reason almost every plot
+ * was rejected: "notflat=1042" in the REJECT log.
+ */
+static int TileFlatLevel(TileIndex t)
+{
+	auto [s, z] = GetTileSlopeZ(t);
+	return z + GetSlopeMaxZ(s);
+}
+
+/* Diagnostics: rejection breakdown of the last station site search. */
+static uint g_station_rej_notflat = 0, g_station_rej_blocked = 0, g_station_rej_portal = 0,
+			   g_station_rej_catchment = 0, g_station_rej_ok = 0;
 
 /** @return True when the target tile falls inside the station catchment
  *  (CA_UNMODIFIED = 4 tiles around every platform tile). A station that cannot
@@ -617,6 +642,12 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 	uint best_hub = 0;
 	int best_r = INT_MAX;
 
+	/* Diagnostics: why did the search fail? Without this the REJECT log only
+	 * says "a_ok=0" and the real blocker stays invisible. The counters cover
+	 * every candidate plot of this one search. */
+	static uint rej_notflat = 0, rej_blocked = 0, rej_portal = 0, rej_catchment = 0, rej_ok = 0;
+	rej_notflat = rej_blocked = rej_portal = rej_catchment = rej_ok = 0;
+
 	// Search in expanding rings around the industry, but pick the best hub plot.
 	for (int r = 2; r <= search_radius; r++) {
 		for (int dy = -r; dy <= r; dy++) {
@@ -632,28 +663,42 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 					uint w = (ax == Axis::X) ? length : tracks;
 					uint h = (ax == Axis::X) ? tracks : length;
 
-					// Verify flat rectangle
+					// Verify the rectangle: every tile must be on the SAME level and
+					// none of them may be a steep slope. The engine levels such a
+					// plateau itself (CheckBuildableTile compares allowed_z), so
+					// demanding a perfectly flat plot rejected almost everything.
 					bool ok = true;
+					bool flat_bad = false, blocked_bad = false;
+					int level = -1;
 					for (uint iy = 0; iy < h && ok; iy++) {
 						for (uint ix = 0; ix < w && ok; ix++) {
 							TileIndex t = candidate + TileDiffXY(ix, iy);
-							if (!IsValidTile(t) || !IsTileFlat(t)) ok = false;
+							if (!IsValidTile(t)) { ok = false; break; }
 							TileType tt = GetTileType(t);
 							/* Avoid houses/roads on the station footprint: near towns they break
 							 * portal alignment and cause pathing/build glitches. */
 							if (tt == TileType::Industry || tt == TileType::Water || tt == TileType::Station ||
-									tt == TileType::House || tt == TileType::Road) ok = false;
+									tt == TileType::House || tt == TileType::Road) { ok = false; blocked_bad = true; break; }
+							if (IsSteepSlope(GetTileSlope(t))) { ok = false; flat_bad = true; break; }
+							const int lvl = TileFlatLevel(t);
+							if (level < 0) level = lvl; else if (level != lvl) { ok = false; flat_bad = true; break; }
 						}
 					}
-					if (!ok) continue;
+					if (!ok) {
+						if (flat_bad) rej_notflat++; else if (blocked_bad) rej_blocked++;
+						continue;
+					}
 
 					/* Both platform ends need two buildable tiles for the portals.
-					 * Without this the corridor is glued straight onto the platform. */
-					if (!PortalEndsBuildable(candidate, ax, tracks, length, true)) continue;
+					 * Without this the corridor is glued straight onto the platform.
+					 * The portal tiles must share the platform level, otherwise the
+					 * rail cannot leave the platform. */
+					if (!PortalEndsBuildable(candidate, ax, tracks, length, true, level)) { rej_portal++; continue; }
 
 					/* The whole point of the station is to collect from this
 					 * industry: reject plots that fall outside its catchment. */
-					if (!SiteCoversIndustry(candidate, ax, tracks, length, ind_tile)) continue;
+					if (!SiteCoversIndustry(candidate, ax, tracks, length, ind_tile)) { rej_catchment++; continue; }
+					rej_ok++;
 
 					/* Prefer a plot that also covers other nearby enterprises:
 					 * one shared station beats spawning duplicates for the next
@@ -673,13 +718,21 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 			}
 		}
 	}
+	/* Publish the rejection breakdown for the caller's log line. */
+	g_station_rej_notflat = rej_notflat;
+	g_station_rej_blocked = rej_blocked;
+	g_station_rej_portal = rej_portal;
+	g_station_rej_catchment = rej_catchment;
+	g_station_rej_ok = rej_ok;
 	return best;
 }
 
 /** Both platform ends must have two buildable tiles for the portals, a
  *  signal-gap straight, and one more dry tile beyond, otherwise no corridor
- *  can approach along the axis. */
-static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat)
+ *  can approach along the axis.
+ *  @param level Platform level; the portal tiles must sit on it, otherwise the
+ *  rail cannot leave the platform. -1 disables the level check. */
+static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat, int level = -1)
 {
 	const int bx = (int)TileX(site);
 	const int by = (int)TileY(site);
@@ -692,6 +745,8 @@ static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len
 				if (px < 0 || py < 0) return false;
 				const TileIndex pt = TileXY((uint)px, (uint)py);
 				if (!IsValidTile(pt)) return false;
+				if (IsSteepSlope(GetTileSlope(pt))) return false;
+				if (level >= 0 && TileFlatLevel(pt) != level) return false;
 				if (require_flat && !IsTileFlat(pt)) return false;
 				const TileType ptt = GetTileType(pt);
 				/* Portals/throats must not cross houses or roads (common near towns):
@@ -1065,6 +1120,12 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	const uint want_tracks = std::max(site_a.tracks, site_b.tracks);
 
 	if (!site_a.success || !site_b.success) {
+		/* The breakdown comes from the LAST search (site_b). Run the failing side
+		 * again so the numbers describe the side that actually failed. */
+		const bool a_failed = !site_a.success;
+		if (a_failed) {
+			find_site(tile_a);
+		}
 		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "REJECT",
 			"No station site found. a_ok=" + std::to_string(site_a.success ? 1 : 0) +
 			" b_ok=" + std::to_string(site_b.success ? 1 : 0) +
@@ -1072,7 +1133,12 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			" tile_b=" + std::to_string(tile_b.base()) +
 			" dist=" + std::to_string(route_dist) +
 			" len=" + std::to_string(want_len) +
-			" pax=" + std::to_string(is_pax ? 1 : 0));
+			" pax=" + std::to_string(is_pax ? 1 : 0) +
+			" | rejected: notflat=" + std::to_string(g_station_rej_notflat) +
+			" blocked=" + std::to_string(g_station_rej_blocked) +
+			" portal=" + std::to_string(g_station_rej_portal) +
+			" catchment=" + std::to_string(g_station_rej_catchment) +
+			" ok=" + std::to_string(g_station_rej_ok));
 		StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
 			"no free station plot near origin/destination");
 		return false;
