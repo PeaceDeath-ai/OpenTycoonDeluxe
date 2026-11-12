@@ -571,7 +571,10 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 							TileIndex t = candidate + TileDiffXY(ix, iy);
 							if (!IsValidTile(t) || !IsTileFlat(t)) ok = false;
 							TileType tt = GetTileType(t);
-							if (tt == TileType::Industry || tt == TileType::Water || tt == TileType::Station) ok = false;
+							/* Avoid houses/roads on the station footprint: near towns they break
+							 * portal alignment and cause pathing/build glitches. */
+							if (tt == TileType::Industry || tt == TileType::Water || tt == TileType::Station ||
+									tt == TileType::House || tt == TileType::Road) ok = false;
 						}
 					}
 					if (!ok) continue;
@@ -623,7 +626,10 @@ static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len
 				if (!IsValidTile(pt)) return false;
 				if (require_flat && !IsTileFlat(pt)) return false;
 				const TileType ptt = GetTileType(pt);
-				if (ptt == TileType::Industry || ptt == TileType::Water || ptt == TileType::Station) return false;
+				/* Portals/throats must not cross houses or roads (common near towns):
+				 * otherwise approach tracks get misaligned or fail to build. */
+				if (ptt == TileType::Industry || ptt == TileType::Water || ptt == TileType::Station ||
+						ptt == TileType::House || ptt == TileType::Road) return false;
 			}
 		}
 	}
@@ -820,8 +826,20 @@ static inline uint32_t PairKeyId(uint32_t id, bool passenger)
 
 bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 {
+	{
+		std::string who = "unknown";
+		/* remote/local source not carried in struct; infer from reasoning heuristics is unreliable,
+		 * but we log full payload so analyst can see brain intent. */
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "DECISION",
+			"action=" + decision.action +
+			" origin=" + std::to_string(decision.origin_id) +
+			" dest=" + std::to_string(decision.dest_id) +
+			" budget=" + std::to_string((long long)decision.allocated_budget) +
+			" valid=" + std::to_string(decision.valid ? 1 : 0) +
+			" | reason=" + decision.reasoning);
+	}
 	AIThoughtLog::GetInstance().LogStep(decision.company.base(), "EXEC",
-		"BUILD_FREIGHT (" + std::to_string(decision.origin_id) + "->" + std::to_string(decision.dest_id) + ")");
+		decision.action + " (" + std::to_string(decision.origin_id) + "->" + std::to_string(decision.dest_id) + ")");
 
 	if (!decision.valid || (decision.action != "BUILD_FREIGHT" && decision.action != "BUILD_PASSENGER")) {
 		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "EXEC_REJECT",
@@ -1126,17 +1144,22 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	}
 
 	if (!out_ok) {
+		auto td = [](TileIndex t) {
+			if (t == INVALID_TILE) return std::string("INVALID");
+			return std::to_string(t.base()) + "(" + std::to_string((int)TileX(t)) + "," + std::to_string((int)TileY(t)) + ")";
+		};
 		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_FAIL",
-			"Outbound not found. start=" + std::to_string(a_exit_portal.base()) +
-			" prev=" + std::to_string(a_exit_cont.base()) +
-			" goal=" + std::to_string(b_entry_portal.base()) +
-			" goal_next=" + std::to_string(b_entry_cont.base()) +
-			" stuck=" + std::to_string(g_pf_stuck.base()) +
+			"Outbound not found. start=" + td(a_exit_portal) +
+			" prev=" + td(a_exit_cont) +
+			" goal=" + td(b_entry_portal) +
+			" goal_next=" + td(b_entry_cont) +
+			" stuck=" + td(g_pf_stuck) +
 			" dist=" + std::to_string(g_pf_best_dist) +
 			" nodes=" + std::to_string(g_pf_explored) +
 			" bridge_fail=" + std::to_string(g_pf_bridge_fail) +
 			" starttype=" + std::to_string((int)GetTileType(a_exit_portal)) +
 			" startslope=" + std::to_string((int)GetTileSlope(a_exit_portal)) +
+			" avoid_civil=1" +
 			(g_pf_start_block.empty() ? "" : " block=" + g_pf_start_block));
 		/* Nothing was built yet: no stations, no corridor rails. Money stays in the
 		 * bank. Remove pre-laid portal rails to avoid orphan artifacts. */
@@ -1165,16 +1188,21 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	}
 
 	if (!in_ok) {
+		auto td = [](TileIndex t) {
+			if (t == INVALID_TILE) return std::string("INVALID");
+			return std::to_string(t.base()) + "(" + std::to_string((int)TileX(t)) + "," + std::to_string((int)TileY(t)) + ")";
+		};
 		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_FAIL",
-			"Inbound path not found. start=" + std::to_string(b_exit_portal.base()) +
-			" prev=" + std::to_string(b_exit_cont.base()) +
-			" goal=" + std::to_string(a_entry_portal.base()) +
-			" goal_next=" + std::to_string(a_entry_cont.base()) +
-			" stuck=" + std::to_string(g_pf_stuck.base()) +
+			"Inbound path not found. start=" + td(b_exit_portal) +
+			" prev=" + td(b_exit_cont) +
+			" goal=" + td(a_entry_portal) +
+			" goal_next=" + td(a_entry_cont) +
+			" stuck=" + td(g_pf_stuck) +
 			" dist=" + std::to_string(g_pf_best_dist) +
 			" nodes=" + std::to_string(g_pf_explored) +
 			" starttype=" + std::to_string((int)GetTileType(b_exit_portal)) +
 			" startslope=" + std::to_string((int)GetTileSlope(b_exit_portal)) +
+			" avoid_civil=1" +
 			(g_pf_start_block.empty() ? "" : " block=" + g_pf_start_block));
 		cleanup_portals();
 		StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
@@ -1182,8 +1210,26 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		return false;
 	}
 
-	AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_OK",
-		"Outbound=" + std::to_string(outbound.size()) + " tiles, Inbound=" + std::to_string(inbound.size()) + " tiles.");
+	{
+		auto td = [](TileIndex t) {
+			if (t == INVALID_TILE) return std::string("INVALID");
+			return std::to_string(t.base()) + "(" + std::to_string((int)TileX(t)) + "," + std::to_string((int)TileY(t)) + ")";
+		};
+		auto sample = [&](const std::vector<TileIndex> &p) {
+			std::string s;
+			size_t n = p.size();
+			size_t show = std::min<size_t>(n, 6);
+			for (size_t k = 0; k < show; k++) { s += td(p[k]); if (k + 1 < show) s += "->"; }
+			if (n > show) { s += " ... ->"; s += td(p.back()); }
+			return s;
+		};
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_OK",
+			"Outbound=" + std::to_string(outbound.size()) + " tiles [" + sample(outbound) + "]" +
+			" Inbound=" + std::to_string(inbound.size()) + " tiles [" + sample(inbound) + "]" +
+			" A_exit=" + td(a_exit_portal) + " B_entry=" + td(b_entry_portal) +
+			" B_exit=" + td(b_exit_portal) + " A_entry=" + td(a_entry_portal) +
+			" track_a=" + std::to_string((int)track_a) + " track_b=" + std::to_string((int)track_b));
+	}
 
 	/* Corridor cost is driven by the real tile count, not by Manhattan distance:
 	 * on this map a 183-tile hop turned into 1470 rail tiles. Laying half of it
@@ -1990,18 +2036,32 @@ bool NeuralBuilder::BuildOneTileStage()
 	}
 
 	/* Guard: never create an unintended straight + crossing (X+Y) on a corridor tile.
-	 * A turnout (straight+curve) is fine; a full perpendicular diamond blocks the path. */
-	if (IsPlainRailTile(cur) && !GetTrackBits(cur).Test(piece)) {
+	 * A turnout (straight+curve) is fine; a full perpendicular diamond blocks the path.
+	 * Only a straight piece (X/Y) can complete a diamond with the perpendicular straight. */
+	const bool is_straight_piece = (piece == Track::X || piece == Track::Y);
+	if (is_straight_piece && IsPlainRailTile(cur) && !GetTrackBits(cur).Test(piece)) {
 		const TrackBits existing = GetTrackBits(cur);
 		const bool makes_cross = (piece == Track::X && existing.Test(Track::Y)) ||
 		                         (piece == Track::Y && existing.Test(Track::X));
 		if (makes_cross) {
 			this->pending.build_failed = true;
 			this->pending.build_fail_reason = "cross_guard";
+			const auto tile_desc = [&](TileIndex t) {
+				if (t == INVALID_TILE) return std::string("INVALID");
+				return std::to_string(t.base()) + "(" + std::to_string((int)TileX(t)) + "," + std::to_string((int)TileY(t)) + ")";
+			};
+			std::string bits_s;
+			for (Track tr = Track::Begin; tr < Track::End; tr = (Track)((int)tr + 1)) {
+				if (existing.Test(tr)) { bits_s += std::to_string((int)tr); bits_s += ","; }
+			}
+			if (bits_s.empty()) bits_s = "none"; else bits_s.pop_back();
 			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "CROSS_GUARD",
-				(is_outbound ? "Out " : "In ") + std::to_string(i + 1) + "/" + std::to_string(path.size()) +
-				" @" + std::to_string(cur.base()) + " piece=" + std::to_string((int)piece) +
-				" bits=" + std::to_string((int)existing.base()) + " refused: would form + crossing");
+				std::string(is_outbound ? "Out " : "In ") + std::to_string(i + 1) + "/" + std::to_string(path.size()) +
+				" cur=" + tile_desc(cur) + " prev=" + tile_desc(prev) + " next=" + tile_desc(next) +
+				" piece=" + std::to_string((int)piece) + "(straight)" +
+				" existing_bits=" + std::to_string((int)existing.base()) + "[" + bits_s + "]" +
+				" type=" + std::to_string((int)tt) +
+				" refused: would form + crossing (diamond)");
 			StrategicPlanner::GetInstance().RecordFailedRoute(this->pending.origin_id, this->pending.dest_id, "cross_guard: would form + crossing");
 			{
 				const bool pax = this->pending.is_passenger;

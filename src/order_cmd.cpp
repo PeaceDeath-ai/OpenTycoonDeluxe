@@ -27,6 +27,7 @@
 #include "order_cmd.h"
 #include "train_cmd.h"
 #include "train.h"
+#include "ai/ai_thought_log.h"
 
 #include "table/strings.h"
 
@@ -2165,6 +2166,22 @@ bool ProcessOrders(Vehicle *v)
 
 	/* Otherwise set it, and determine the destination tile. */
 	v->current_order = *order;
+
+	/* Diagnostics: every order switch is a potential "train went the wrong way"
+	 * origin. Log the new target together with the exact position. */
+	if (v->type == VehicleType::Train && v->owner != OWNER_NONE) {
+		Vehicle *mf = v->GetMovingFront();
+		AIThoughtLog::GetInstance().LogStep((uint32_t)v->owner.base(), "TRAIN_ORDER",
+			fmt::format("veh={} tile={} xy=({},{}) new_order={} dest={} dest_tile={} load={} unload={} may_reverse={}",
+				(int)v->index.base(),
+				(int)mf->tile.base(), (int)TileX(mf->tile), (int)TileY(mf->tile),
+				(int)to_underlying(v->current_order.GetType()),
+				(int)v->current_order.GetDestination().base(),
+				(int)v->dest_tile.base(),
+				(int)to_underlying(v->current_order.GetLoadType()),
+				(int)to_underlying(v->current_order.GetUnloadType()),
+				(int)may_reverse));
+	}
 
 	InvalidateVehicleOrder(v, VIWD_MODIFY_ORDERS);
 	switch (v->type) {

@@ -8,6 +8,7 @@
 /** @file train_cmd.cpp Handling of trains. */
 
 #include "stdafx.h"
+#include <unordered_map>
 #include "error.h"
 #include "articulated_vehicles.h"
 #include "command_func.h"
@@ -24,6 +25,7 @@
 #include "vehicle_gui.h"
 #include "sound_func.h"
 #include "ai/ai.hpp"
+#include "ai/ai_thought_log.h"
 #include "game/game.hpp"
 #include "newgrf_station.h"
 #include "effectvehicle_func.h"
@@ -44,6 +46,7 @@
 #include "script/api/script_event_types.hpp"
 #include "timer/timer_game_calendar.h"
 #include "timer/timer_game_economy.h"
+#include "timer/timer_game_tick.h"
 
 #include "widgets/vehicle_widget.h"
 
@@ -54,6 +57,40 @@
 
 static Track ChooseTrainTrack(Train *v, TileIndex tile, DiagDirection enterdir, TrackBits tracks, bool force_res, bool *got_reservation, bool mark_stuck);
 static bool TrainCheckIfLineEnds(Train *v, bool reverse = true);
+
+/**
+ * Log a train event with full positional context: tile, pixel position,
+ * heading, track direction, speed and current order.
+ * This is the probe that tells exactly WHERE a train broke and WHY it stopped.
+ * @param consist The train consist to describe.
+ * @param stage Log stage marker.
+ * @param extra Free-form extra details.
+ */
+static void LogTrainEvent(Train *consist, const char *stage, const std::string &extra = std::string())
+{
+	if (consist == nullptr || consist->owner == OWNER_NONE) return;
+	Train *front = consist->GetMovingFront();
+	AIThoughtLog::GetInstance().LogStep((uint32_t)consist->owner.base(), stage,
+		fmt::format("veh={} tile={}({},{}) px=({},{}) dir={} td={} spd={} back={} stuck={} order={} last_st={} {}",
+			(int)consist->index.base(),
+			(int)front->tile.base(), (int)TileX(front->tile), (int)TileY(front->tile),
+			(int)front->x_pos, (int)front->y_pos,
+			(int)to_underlying(front->GetMovingDirection()),
+			(int)to_underlying(front->GetVehicleTrackdir()),
+			(int)consist->cur_speed,
+			(int)consist->IsDrivingBackwards(),
+			(int)consist->flags.Test(VehicleRailFlag::Stuck),
+			(int)to_underlying(consist->current_order.GetType()),
+			(int)consist->last_station_visited.base(),
+			extra));
+}
+
+/** Movement watcher state per train: used to detect start/stop/reverse events. */
+struct TrainMoveWatch {
+	bool moving = false;
+	bool backwards = false;
+};
+static std::unordered_map<uint32_t, TrainMoveWatch> g_train_watch;
 bool TrainController(Train *v, Vehicle *nomove, bool reverse = true); // Also used in vehicle_sl.cpp.
 static TileIndex TrainApproachingCrossingTile(const Train *v);
 static void CheckIfTrainNeedsService(Train *v);
@@ -1618,6 +1655,8 @@ static void MarkTrainAsStuck(Train *consist)
 		consist->subspeed = 0;
 		consist->SetLastSpeed();
 
+		LogTrainEvent(consist, "TRAIN_STUCK", "first-time stuck flag set");
+
 		SetWindowWidgetDirty(WindowClass::VehicleView, consist->index, WID_VV_START_STOP);
 	}
 }
@@ -2030,9 +2069,26 @@ static bool IsWholeTrainInsideDepot(const Train *v)
  * Turn a train around.
  * @param consist %Train to turn around.
  */
-static void ReverseTrainDirection(Train *consist)
+static void ReverseTrainDirection(Train *consist, const char *reason = "unknown")
 {
 	Train *moving_front = consist->GetMovingFront();
+	/* Diagnose the "reverses at the station" class of bugs: record where and
+	 * with which order the engine decided it cannot go forward. */
+	if (consist->owner != OWNER_NONE) {
+		AIThoughtLog::GetInstance().LogStep((uint32_t)consist->owner.base(), "TRAIN_REVERSE",
+			fmt::format("reason={} tile={} xy=({},{}) px=({},{}) dir={} td={} spd={} back={} order={} last_st={} wait={}",
+				reason,
+				(int)moving_front->tile.base(),
+				(int)TileX(moving_front->tile), (int)TileY(moving_front->tile),
+				(int)moving_front->x_pos, (int)moving_front->y_pos,
+				(int)to_underlying(moving_front->GetMovingDirection()),
+				(int)to_underlying(moving_front->GetVehicleTrackdir()),
+				(int)consist->cur_speed,
+				(int)consist->IsDrivingBackwards(),
+				(int)to_underlying(consist->current_order.GetType()),
+				(int)consist->last_station_visited.base(),
+				(int)consist->wait_counter));
+	}
 	if (IsRailDepotTile(moving_front->tile)) {
 		if (IsWholeTrainInsideDepot(consist)) return;
 		InvalidateWindowData(WindowClass::VehicleDepot, moving_front->tile);
@@ -2187,7 +2243,7 @@ CommandCost CmdReverseTrainDirection(DoCommandFlags flags, VehicleID veh_id, boo
 				v->cur_speed = 0;
 				v->SetLastSpeed();
 				HideFillingPercent(&v->fill_percent_te_id);
-				ReverseTrainDirection(v);
+				ReverseTrainDirection(v, "cmd_reverse_train_direction");
 			}
 
 			/* Unbunching data is no longer valid. */
@@ -3679,7 +3735,7 @@ reverse_train_direction:
 		first->wait_counter = 0;
 		first->cur_speed = 0;
 		first->subspeed = 0;
-		ReverseTrainDirection(first);
+		ReverseTrainDirection(first, "controller_invalid_rail");
 	}
 
 	return false;
@@ -3894,7 +3950,7 @@ static bool TrainApproachingLineEnd(Train *moving_front, bool signal, bool rever
 	if (!signal && x + (moving_front->gcache.cached_veh_length + rounding) / 2 * (IsDiagonalDirection(vdir) ? 1 : 2) >= TILE_SIZE) {
 		/* we are too near the tile end, reverse now */
 		consist->cur_speed = 0;
-		if (reverse) ReverseTrainDirection(consist);
+		if (reverse) ReverseTrainDirection(consist, signal ? "line_end_red_signal" : "line_end_no_track");
 		return false;
 	}
 
@@ -4046,6 +4102,32 @@ static bool TrainLocoHandler(Train *consist, bool mode)
 		return mode ? true : HandleCrashedTrain(consist); // 'this' can be deleted here
 	}
 
+	/* Movement watcher: catch the exact moment a train starts moving, stops,
+	 * or flips into reverse. Everything is logged with tile + pixel coordinates
+	 * so the analyst can look straight at the spot in the game. */
+	if (!mode && consist->owner != OWNER_NONE) {
+		const bool moving = consist->cur_speed > 0;
+		const bool backwards = consist->IsDrivingBackwards();
+		TrainMoveWatch &watch = g_train_watch[consist->index.base()];
+		if (moving != watch.moving) {
+			LogTrainEvent(consist, moving ? "TRAIN_MOVE_START" : "TRAIN_STOP",
+				moving ? "train started moving" : "train came to a halt");
+			watch.moving = moving;
+		}
+		if (backwards != watch.backwards) {
+			LogTrainEvent(consist, "TRAIN_DIR_FLIP",
+				backwards ? "train now drives BACKWARDS (flip)" : "train now drives FORWARD");
+			watch.backwards = backwards;
+		}
+		/* Heartbeat every 2 seconds of game time: shows the trajectory even when
+		 * nothing dramatic happens, so a dead stop can be traced back. */
+		if ((TimerGameTick::counter % 500) == 0) {
+			LogTrainEvent(consist, "TRAIN_TICK",
+				fmt::format("wait={} order_detail={}", (int)consist->wait_counter,
+					(int)to_underlying(consist->current_order.GetType())));
+		}
+	}
+
 	if (consist->force_proceed != TFP_NONE) {
 		consist->flags.Reset(VehicleRailFlag::Stuck);
 		SetWindowWidgetDirty(WindowClass::VehicleView, consist->index, WID_VV_START_STOP);
@@ -4055,7 +4137,7 @@ static bool TrainLocoHandler(Train *consist, bool mode)
 	if (consist->HandleBreakdown()) return true;
 
 	if (consist->flags.Test(VehicleRailFlag::Reversing) && consist->cur_speed == 0) {
-		ReverseTrainDirection(consist);
+		ReverseTrainDirection(consist, "reversing_flag_set");
 	}
 
 	/* exit if train is stopped */
@@ -4067,7 +4149,7 @@ static bool TrainLocoHandler(Train *consist, bool mode)
 		consist->cur_speed = 0;
 		consist->subspeed = 0;
 		consist->flags.Reset(VehicleRailFlag::LeavingStation);
-		ReverseTrainDirection(consist);
+		ReverseTrainDirection(consist, "order_check_reverse_train");
 		return true;
 	} else if (consist->flags.Test(VehicleRailFlag::LeavingStation)) {
 		/* Try to reserve a path when leaving the station as we
@@ -4110,7 +4192,7 @@ static bool TrainLocoHandler(Train *consist, bool mode)
 					/* Mutual dependency (head-on cycle): lower index train yields track */
 					if (consist->index < bt->index) {
 						FreeTrainTrackReservation(consist);
-						ReverseTrainDirection(consist);
+						ReverseTrainDirection(consist, "pbs_deadlock_headon");
 						consist->wait_counter = 0;
 						return true;
 					}
@@ -4124,7 +4206,7 @@ static bool TrainLocoHandler(Train *consist, bool mode)
 		if (!turn_around && consist->wait_counter % _settings_game.pf.path_backoff_interval != 0 && consist->force_proceed == TFP_NONE) return true;
 		if (!TryPathReserve(consist)) {
 			/* Still stuck. */
-			if (turn_around) ReverseTrainDirection(consist);
+			if (turn_around) ReverseTrainDirection(consist, "stuck_turn_around_at_signal");
 
 			if (consist->flags.Test(VehicleRailFlag::Stuck) && consist->wait_counter > 2 * _settings_game.pf.wait_for_pbs_path * Ticks::DAY_TICKS) {
 				/* Show message to player. */
