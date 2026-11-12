@@ -601,6 +601,30 @@ static uint g_station_rej_ind = 0, g_station_rej_water = 0, g_station_rej_statio
 static uint g_station_rej_considered = 0;
 
 /**
+ * Cargo label of a vehicle, resolved to the active label.
+ *
+ * A passenger coach carries NO cargo capacity (passengers travel by a separate
+ * mechanism), so its refit mask stays empty and CanCarryCargo() is false. The
+ * label is the only reliable statement of what it transports.
+ */
+static CargoLabel VehicleCargoLabel(const Engine *e)
+{
+	struct visitor {
+		CargoLabel operator()(const CargoLabel &label) const { return label; }
+		CargoLabel operator()(const MixedCargoType &mixed) const
+		{
+			switch (mixed) {
+				case MCT_LIVESTOCK_FRUIT: return CT_LIVESTOCK;
+				case MCT_GRAIN_WHEAT_MAIZE: return CT_GRAIN;
+				case MCT_VALUABLES_GOLD_DIAMONDS: return CT_VALUABLES;
+				default: return CT_INVALID;
+			}
+		}
+	};
+	return std::visit(visitor{}, e->info.cargo_label);
+}
+
+/**
  * Compact ASCII map of the terrain around a tile.
  * Shows exactly what the station plot has to fight: water, houses, roads,
  * industry. Without it a rejected plot is just a number.
@@ -1154,14 +1178,17 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			if (!rvi.railtypes.Test(target_rt)) continue;
 			if (rvi.railveh_type != RailVehicleType::Wagon) { has_loco = true; continue; }
 			/* A passenger coach has NO cargo capacity (passengers travel by a
-			 * separate mechanism), so CanCarryCargo() is false for it. Judge the
-			 * wagon by its default cargo type instead — that is what it really
-			 * transports. */
+			 * separate mechanism), so CanCarryCargo() is false for it and its
+			 * refit mask stays empty. The cargo label is what the vehicle
+			 * really transports, so judge it by that. */
 			const CargoType default_cargo = e->GetDefaultCargoType();
+			const CargoType label_cargo = GetCargoTypeByLabel(VehicleCargoLabel(e));
+			const bool carries_wanted = (want_cargo != INVALID_CARGO) &&
+				(default_cargo == want_cargo || label_cargo == want_cargo ||
+					GetUnionOfArticulatedRefitMasks(e->index, true).Test(want_cargo));
 			if (want_cargo == INVALID_CARGO) {
 				if (e->CanCarryCargo()) has_wagon = true;
-			} else if (default_cargo == want_cargo ||
-					GetUnionOfArticulatedRefitMasks(e->index, true).Test(want_cargo)) {
+			} else if (carries_wanted) {
 				has_wagon = true;
 			}
 		}
@@ -1196,14 +1223,17 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			if (!rvi.railtypes.Test(target_rt)) continue;
 			if (rvi.railveh_type != RailVehicleType::Wagon) { has_loco = true; continue; }
 			/* A passenger coach has NO cargo capacity (passengers travel by a
-			 * separate mechanism), so CanCarryCargo() is false for it. Judge the
-			 * wagon by its default cargo type instead — that is what it really
-			 * transports. */
+			 * separate mechanism), so CanCarryCargo() is false for it and its
+			 * refit mask stays empty. The cargo label is what the vehicle
+			 * really transports, so judge it by that. */
 			const CargoType default_cargo = e->GetDefaultCargoType();
+			const CargoType label_cargo = GetCargoTypeByLabel(VehicleCargoLabel(e));
+			const bool carries_wanted = (want_cargo != INVALID_CARGO) &&
+				(default_cargo == want_cargo || label_cargo == want_cargo ||
+					GetUnionOfArticulatedRefitMasks(e->index, true).Test(want_cargo));
 			if (want_cargo == INVALID_CARGO) {
 				if (e->CanCarryCargo()) has_wagon = true;
-			} else if (default_cargo == want_cargo ||
-					GetUnionOfArticulatedRefitMasks(e->index, true).Test(want_cargo)) {
+			} else if (carries_wanted) {
 				has_wagon = true;
 			}
 		}
@@ -2831,12 +2861,13 @@ bool NeuralBuilder::BuildFleetStage()
 			continue;
 		}
 		/* A passenger coach has NO cargo capacity (passengers travel by a
-		 * separate mechanism), so CanCarryCargo() is false for it. Judge the
-		 * wagon by its default cargo type instead — that is what it really
-		 * transports. */
+		 * separate mechanism), so CanCarryCargo() is false for it and its
+		 * refit mask stays empty. The cargo label is what the vehicle really
+		 * transports, so judge it by that. */
 		const CargoType default_cargo = e->GetDefaultCargoType();
+		const CargoType label_cargo = GetCargoTypeByLabel(VehicleCargoLabel(e));
 		const bool hauls_wanted = (freight_cargo != INVALID_CARGO) &&
-			(default_cargo == freight_cargo ||
+			(default_cargo == freight_cargo || label_cargo == freight_cargo ||
 			 GetUnionOfArticulatedRefitMasks(e->index, true).Test(freight_cargo));
 		/* A wagon must actually be able to haul this cargo. Picking the first
 		 * refittable wagon blindly launched coal trains with livestock vans,
