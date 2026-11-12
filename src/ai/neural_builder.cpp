@@ -18,6 +18,7 @@
 #include "../slope_func.h"
 #include "../terraform_cmd.h"
 #include "../vehicle_cmd.h"
+#include "../vehicle_base.h"
 #include "../train.h"
 #include "../order_cmd.h"
 #include "../misc_cmd.h"
@@ -195,6 +196,21 @@ static bool FindDirectionalRailPath(
 	std::unordered_map<TileNodeKey, int, TileNodeHash> g_score;
 	std::unordered_map<TileNodeKey, TileNodeKey, TileNodeHash> came_from;
 
+	/* The corridor must LEAVE the portal along the platform axis: the portal
+	 * tile already carries a straight rail on that axis, so a perpendicular exit
+	 * would need a second straight rail on the same tile — a diamond crossing
+	 * (CROSS_GUARD) that tears the ring apart.
+	 * The goal side always enforced this through the arrival-vector check; the
+	 * start side had no such rule and produced the crossing on the very first
+	 * tile of every corridor that started with a turn. */
+	int start_dir_dx = 0, start_dir_dy = 0;
+	if (IsValidTile(start_prev)) {
+		const int ddx = (int)TileX(start_tile) - (int)TileX(start_prev);
+		const int ddy = (int)TileY(start_tile) - (int)TileY(start_prev);
+		start_dir_dx = (ddx > 0) - (ddx < 0);
+		start_dir_dy = (ddy > 0) - (ddy < 0);
+	}
+
 	// AdmiralAI cost model
 	const int COST_TILE = 100;
 	const int COST_TURN = 20;
@@ -283,6 +299,13 @@ static bool FindDirectionalRailPath(
 			TileIndex next = TileXY(nx, ny);
 			if (!IsValidTile(next)) { rej("invalid"); continue; }
 
+			/* Hard rule on the first step: continue straight along the portal
+			 * axis. Without it the corridor could leave the platform sideways
+			 * and lay a perpendicular straight on the portal tile — a diamond. */
+			if (diag_start && (start_dir_dx != 0 || start_dir_dy != 0)) {
+				if (dxs[i] != start_dir_dx || dys[i] != start_dir_dy) { rej("portal-axis"); continue; }
+			}
+
 			// AdmiralAI invariant: never turn 180В° back
 			if (cur.prev != INVALID_TILE && next == cur.prev) { rej("180"); continue; }
 
@@ -314,6 +337,17 @@ static bool FindDirectionalRailPath(
 			// AdmiralAI invariant: never cut through station tiles (except goal)
 			if (tt == TileType::Station && next != goal_tile) { rej("station"); continue; }
 			if (tt == TileType::Industry) { rej("industry"); continue; }
+
+			/* Never run over rails that already exist. A corridor that crosses an
+			 * older line would complete a diamond on that tile and tear both
+			 * rings apart (CROSS_GUARD at build time). The only plain-rail tile
+			 * we may enter is the goal: the portal endpoint we laid ourselves.
+			 * The same holds for bridges: crossing one perpendicular is a
+			 * crossing as well, and the deck cannot carry a second track. */
+			if (next != goal_tile) {
+				if (tt == TileType::TunnelBridge) { rej("existing-bridge"); continue; }
+				if (tt == TileType::Railway && IsPlainRailTile(next)) { rej("existing-rail"); continue; }
+			}
 
 			/* Strict mode: go around towns and roads instead of bulldozing them.
 			 * A second, permissive pass runs only when no clean corridor exists. */
@@ -441,6 +475,42 @@ static bool FindDirectionalRailPath(
 	if (out_path.back() != start_tile) out_path.push_back(start_tile);
 
 	std::reverse(out_path.begin(), out_path.end());
+
+	/* Remove self-intersections. The A* state is (tile, prev, last_turn), so it
+	 * may legitimately visit the SAME tile twice through different directions.
+	 * The corridor would then need two different pieces on that tile — a
+	 * diamond crossing (CROSS_GUARD) that tears the ring apart. Cutting the
+	 * cycle keeps the path connected and the topology simple. */
+	{
+		std::unordered_map<uint32_t, size_t> seen;
+		size_t i = 0;
+		while (i < out_path.size()) {
+			auto it = seen.find(out_path[i].base());
+			if (it == seen.end()) {
+				seen[out_path[i].base()] = i;
+				i++;
+				continue;
+			}
+			const size_t j = it->second;
+			/* A cut at the very first tile would change the departure direction
+			 * out of the portal — not allowed, the portal rail is fixed. */
+			if (j == 0 || j + 1 >= out_path.size()) {
+				seen.erase(out_path[i].base());
+				i++;
+				continue;
+			}
+			/* The splice must stay valid: no immediate backtrack and no
+			 * duplicated neighbour. */
+			if (out_path[j - 1] == out_path[j + 1]) {
+				seen.erase(out_path[i].base());
+				i++;
+				continue;
+			}
+			for (size_t k = j + 1; k <= i; k++) seen.erase(out_path[k].base());
+			out_path.erase(out_path.begin() + j + 1, out_path.begin() + i + 1);
+			i = j + 1;
+		}
+	}
 	return out_path.size() >= 2;
 }
 
@@ -910,8 +980,12 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	Company *c = Company::Get(decision.company);
 	AutoRestoreBackup cur_company(_current_company, decision.company);
 
+	/* With infinite money the budget gates are meaningless: skip them entirely so
+	 * the AI keeps expanding instead of holding for "an affordable pair". */
+	const bool infinite_money = _settings_game.difficulty.infinite_money;
+
 	// Budget check (minimum $80,000)
-	if (c->money < 80000) {
+	if (!infinite_money && c->money < 80000) {
 		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "HOLD", "Insufficient funds.");
 		return false;
 	}
@@ -953,11 +1027,11 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		Company *c = Company::Get(decision.company);
 		const int64_t min_tiles = (int64_t)route_dist * 2;
 		const int64_t min_est = min_tiles * 260 + 80000;
-		if (c->money.base() < min_est) {
+		if (!infinite_money && c->money.base() < min_est) {
 			auto loan_flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
 			Command<Commands::IncreaseLoan>::Do(loan_flags, LoanCommand::Max, 0);
 		}
-		if (Company::Get(decision.company)->money.base() < min_est) {
+		if (!infinite_money && Company::Get(decision.company)->money.base() < min_est) {
 			this->budget_reject_cooldown[{p_lo, p_hi}] = TimerGameTick::counter;
 			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "BUDGET_REJECT",
 				"pre-check dist=" + std::to_string(route_dist) +
@@ -1128,6 +1202,15 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		}
 	}
 
+	/* The throat connector tiles (gap/cont) already carry the platform-axis rail.
+	 * A corridor that wanders over them would lay a perpendicular straight on top
+	 * of that rail — a diamond crossing that tears the ring. They are not path
+	 * endpoints (only the four *portal* tiles are), so block them explicitly. */
+	for (TileIndex t : {a_exit_gap, a_exit_cont, b_entry_gap, b_entry_cont,
+	                    b_exit_gap, b_exit_cont, a_entry_gap, a_entry_cont}) {
+		ignored.insert(t.base());
+	}
+
 	// Path 1: Outbound corridor (A exit row_out -> B entry row_out)
 	std::vector<TileIndex> outbound;
 	bool out_ok = FindDirectionalRailPath(
@@ -1247,7 +1330,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		 * blocking viable routes is worse than attempting with cleanup on failure. */
 		const int64_t est_cost = total_tiles * 350 + 120000;
 		const int64_t floor_cost = total_tiles * 260 + 85000;
-		if (c->money.base() < est_cost) {
+		if (!infinite_money && c->money.base() < est_cost) {
 			auto loan_flags = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
 			Command<Commands::IncreaseLoan>::Do(loan_flags, LoanCommand::Max, 0);
 			c = Company::Get(decision.company);
@@ -1256,7 +1339,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 				" est=" + std::to_string((int)est_cost) +
 				" floor=" + std::to_string((int)floor_cost));
 		}
-		if (c->money.base() < floor_cost) {
+		if (!infinite_money && c->money.base() < floor_cost) {
 			/* Only reject when clearly below the survival floor; otherwise try to build
 			 * and rely on rollback if funds run out mid-construction. */
 			const bool _is_pax_br = (decision.action == "BUILD_PASSENGER");
@@ -2533,14 +2616,57 @@ bool NeuralBuilder::BuildFleetStage()
 	/* "Full load" without a cargo means FULL LOAD ANY: a coal train parked at a
 	 * station whose catchment also holds a farm waits for livestock forever.
 	 * Pin the exact cargo on the loading order so the train only waits for the
-	 * freight it can actually carry. */
+	 * freight it can actually carry.
+	 * NOTE: the refit must NOT be set before the order is inserted: CmdInsertOrder
+	 * rejects any order whose refit cargo is not CARGO_NO_REFIT (CMD_ERROR), which
+	 * silently left the train with an empty order list. The refit is applied
+	 * afterwards through Commands::OrderRefit. */
+	CargoType refit_cargo = CARGO_NO_REFIT;
 	if (!this->pending.is_passenger && freight_cargo != INVALID_CARGO) {
-		Order &load_order = this->pending.depot_on_outbound ? order_second : order_first;
-		load_order.SetRefit(freight_cargo);
+		refit_cargo = freight_cargo;
 	}
 
-	Command<Commands::InsertOrder>::Do(flags, vid, 0, order_first);
-	Command<Commands::InsertOrder>::Do(flags, vid, 1, order_second);
+	auto ins = Command<Commands::InsertOrder>::Do(flags, vid, 0, order_first);
+	if (!ins.Succeeded()) {
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ORDER_FAIL",
+			"InsertOrder(0) failed. strid=" + std::to_string(ins.GetErrorMessage().base()));
+	}
+	auto ins2 = Command<Commands::InsertOrder>::Do(flags, vid, 1, order_second);
+	if (!ins2.Succeeded()) {
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ORDER_FAIL",
+			"InsertOrder(1) failed. strid=" + std::to_string(ins2.GetErrorMessage().base()));
+	}
+
+	/* Pin the cargo on the loading order (index 0 = first, 1 = second). */
+	if (refit_cargo != CARGO_NO_REFIT) {
+		const VehicleOrderID load_index = this->pending.depot_on_outbound ? 1 : 0;
+		auto rf = Command<Commands::OrderRefit>::Do(flags, vid, load_index, refit_cargo);
+		if (!rf.Succeeded()) {
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ORDER_FAIL",
+				"OrderRefit failed. cargo=" + std::to_string((int)refit_cargo) +
+				" idx=" + std::to_string((int)load_index) +
+				" strid=" + std::to_string(rf.GetErrorMessage().base()));
+		}
+	}
+
+	/* Verify the order chain really landed: an empty order list means the train
+	 * wanders the ring with no destination (order=OT_NOTHING in the telemetry). */
+	{
+		Vehicle *v = Vehicle::GetIfValid(vid);
+		const int num_orders = (v != nullptr) ? (int)v->GetNumOrders() : 0;
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ORDERS_OK",
+			"veh=" + std::to_string(vid.base()) + " orders=" + std::to_string(num_orders) +
+			" refit=" + std::to_string((int)refit_cargo) +
+			" A=" + std::to_string(st_a->index.base()) +
+			" B=" + std::to_string(st_b->index.base()) +
+			" depot_on_outbound=" + std::to_string(this->pending.depot_on_outbound ? 1 : 0));
+		if (num_orders < 2) {
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "FLEET_FAIL",
+				"Order chain incomplete (" + std::to_string(num_orders) + " orders); aborting launch.");
+			this->pending.active = false;
+			return false;
+		}
+	}
 
 	// Start train
 	if (wagons_bought == 0) {

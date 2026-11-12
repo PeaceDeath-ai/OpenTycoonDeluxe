@@ -7,7 +7,9 @@
 #include "../company_base.h"
 #include "../map_func.h"
 #include "../timer/timer_game_calendar.h"
+#include "../settings_type.h"
 #include <algorithm>
+#include <limits>
 #include <sstream>
 #include <set>
 #include <fstream>
@@ -62,7 +64,9 @@ std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality pe
 		   << ", \"quarter_profit\": " << rival->cur_economy.income.base() << "}";
 	}
 	ss << "\n  ],\n";
-	/* 1.5 Self: the deciding company's finances. The brain must not pick pairs it can't fund. */
+	/* 1.5 Self: the deciding company's finances. The brain must not pick pairs it can't fund.
+	 * With infinite money enabled the budget is irrelevant: report a huge fund so the
+	 * brain never answers HOLD "saving for affordable pair". */
 	int64_t self_available = 0;
 	{
 		Company *self = Company::GetIfValid(company);
@@ -72,10 +76,15 @@ std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality pe
 			const int64_t max_loan_eff = self->GetMaxLoan().base();
 			const int64_t loan_headroom = std::max<int64_t>(0, max_loan_eff - loan);
 			self_available = money + loan_headroom;
+			if (_settings_game.difficulty.infinite_money) {
+				self_available = std::numeric_limits<int64_t>::max() / 4;
+			}
 			ss << "  \"self\": {\"money\": " << money
 			   << ", \"loan\": " << loan
 			   << ", \"max_loan\": " << max_loan_eff
-			   << ", \"available\": " << self_available << "},\n";
+			   << ", \"available\": " << self_available
+			   << ", \"infinite_money\": " << (_settings_game.difficulty.infinite_money ? "true" : "false")
+			   << "},\n";
 		}
 	}
 
