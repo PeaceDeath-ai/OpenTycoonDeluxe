@@ -82,6 +82,35 @@ static int g_pf_best_dist = INT_MAX;  ///< DistanceManhattan from the closest ex
 static uint32_t g_pf_explored = 0;    ///< Nodes popped by the last search.
 static std::string g_pf_start_block;   ///< Why all neighbors were rejected when explored<=1.
 
+/* Diagnostics: rejection breakdown of the last corridor search. The A* tries
+ * thousands of neighbours; without a breakdown a failed plan is just a
+ * number. */
+static const char *g_pf_rej_names[] = {
+	"invalid", "portal-axis", "180", "revx", "revy", "dblturn", "ignored",
+	"station", "industry", "existing-rail", "existing-bridge", "water-turn",
+	"bridge-after-turn", "water-hop", "civil", "slope", "bridge-cost"
+};
+static constexpr int g_pf_rej_count = (int)std::size(g_pf_rej_names);
+static uint g_pf_rej_counts[32];
+
+/** @return Rejection breakdown as "name=count" pairs, most frequent first. */
+static std::string PfRejectionSummary()
+{
+	std::vector<std::pair<uint, std::string>> items;
+	for (int k = 0; k < g_pf_rej_count; k++) {
+		if (g_pf_rej_counts[k] == 0) continue;
+		items.emplace_back(g_pf_rej_counts[k], g_pf_rej_names[k]);
+	}
+	std::sort(items.begin(), items.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+	std::string out;
+	for (size_t k = 0; k < items.size() && k < 8; k++) {
+		if (!out.empty()) out += ",";
+		out += items[k].second + "=" + std::to_string(items[k].first);
+	}
+	if (out.empty()) out = "none";
+	return out;
+}
+
 struct TileNodeKey {
 	uint32_t tile;
 	uint32_t prev;
@@ -190,6 +219,7 @@ static bool FindDirectionalRailPath(
 	g_pf_stuck = INVALID_TILE;
 	g_pf_best_dist = INT_MAX;
 	g_pf_explored = 0;
+	for (int k = 0; k < g_pf_rej_count; k++) g_pf_rej_counts[k] = 0;
 	if (!IsValidTile(start_tile) || !IsValidTile(goal_tile)) return false;
 
 	std::priority_queue<DirPfNode, std::vector<DirPfNode>, std::greater<DirPfNode>> open_set;
@@ -289,6 +319,9 @@ static bool FindDirectionalRailPath(
 
 		for (int i = 0; i < 4; i++) {
 			auto rej = [&](const char *reason) {
+				for (int k = 0; k < g_pf_rej_count; k++) {
+					if (reason == g_pf_rej_names[k]) { g_pf_rej_counts[k]++; break; }
+				}
 				if (!diag_start) return;
 				if (!g_pf_start_block.empty()) g_pf_start_block += "|";
 				g_pf_start_block += std::to_string(i);
@@ -365,7 +398,11 @@ static bool FindDirectionalRailPath(
 				/* Bridge ramp must follow a straight rail tile: no turning onto a bridge. */
 				if (cur.last_turn_dir != 0) { rej("bridge-after-turn"); continue; }
 				TileIndex bridge_dest = INVALID_TILE;
-				for (int blen = 2; blen <= 12; blen++) {
+				/* A span of more than 6 water tiles is a river or a strait, not
+				 * a brook: the engine refuses it (the ramp has to be levelled,
+				 * the length has to fit a bridge type) and the whole line dies
+				 * on it. A corridor must find a way around instead. */
+				for (int blen = 2; blen <= 7; blen++) {
 					TileIndex probe = TileXY(cx + dxs[i] * blen, cy + dys[i] * blen);
 					if (!IsValidTile(probe)) break;
 					TileType ptt = GetTileType(probe);
@@ -650,8 +687,7 @@ static std::string DumpTrackArea(TileIndex centre, int radius)
 }
 
 /**
- * Cargo label of a vehicle, resolved to the active label.
- *
+ * Cargo label of a vehicle, resolved to the active label. *
  * A passenger coach carries NO cargo capacity (passengers travel by a separate
  * mechanism), so its refit mask stays empty and CanCarryCargo() is false. The
  * label is the only reliable statement of what it transports.
@@ -1570,6 +1606,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			" stuck=" + td(g_pf_stuck) +
 			" dist=" + std::to_string(g_pf_best_dist) +
 			" nodes=" + std::to_string(g_pf_explored) +
+			" rej=" + PfRejectionSummary() +
 			" bridge_fail=" + std::to_string(g_pf_bridge_fail) +
 			" starttype=" + std::to_string((int)GetTileType(a_exit_portal)) +
 			" startslope=" + std::to_string((int)GetTileSlope(a_exit_portal)) +
@@ -1614,6 +1651,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			" stuck=" + td(g_pf_stuck) +
 			" dist=" + std::to_string(g_pf_best_dist) +
 			" nodes=" + std::to_string(g_pf_explored) +
+			" rej=" + PfRejectionSummary() +
 			" starttype=" + std::to_string((int)GetTileType(b_exit_portal)) +
 			" startslope=" + std::to_string((int)GetTileSlope(b_exit_portal)) +
 			" avoid_civil=1" +
@@ -1622,6 +1660,32 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
 			"inbound corridor not found");
 		return false;
+	}
+
+	/* The two halves of the ring must never share a tile. A shared tile means
+	 * one side runs across the other: either a diamond crossing at build
+	 * time or a ring that is short-circuited. The portals are the only
+	 * tiles the two sides may share. */
+	{
+		std::unordered_set<uint32_t> out_set;
+		for (TileIndex t : outbound) out_set.insert(t.base());
+		std::string shared;
+		int shared_count = 0;
+		for (TileIndex t : inbound) {
+			if (out_set.count(t.base()) == 0) continue;
+			/* Portals of the two stations are shared by design. */
+			if (t == a_exit_portal || t == a_entry_portal ||
+					t == b_entry_portal || t == b_exit_portal) continue;
+			shared_count++;
+			if (shared.size() < 200) {
+				shared += std::to_string(t.base()) + "(" + std::to_string((int)TileX(t)) + "," + std::to_string((int)TileY(t)) + ") ";
+			}
+		}
+		if (shared_count > 0) {
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_CROSS",
+				"outbound and inbound share " + std::to_string(shared_count) +
+				" tiles | " + shared);
+		}
 	}
 
 	{
@@ -2392,37 +2456,28 @@ bool NeuralBuilder::BuildOneTileStage()
 			clear_ramp_rail(cur);
 			clear_ramp_rail(next);
 
-			/* The bridge deck belongs on the WATER tiles between the two banks.
-			 * CmdBuildBridge(tile, front) wants the water tile as 'tile' and
-			 * the bank as 'front'. Passing the far bank as 'tile' made the
-			 * engine answer STR_ERROR_MUST_REMOVE_RAILROAD_TRACK, the span
-			 * was never built and the corridor tore apart at the far bank
-			 * (the CROSS_GUARD right behind it). */
-			const int stepx = ((int)TileX(next) > (int)TileX(cur)) - ((int)TileX(next) < (int)TileX(cur));
-			const int stepy = ((int)TileY(next) > (int)TileY(cur)) - ((int)TileY(next) < (int)TileY(cur));
-			TileIndex prev_ramp = cur;
-			bool bridge_ok = true;
-			StringID bridge_err = INVALID_STRING_ID;
-			for (int k = 1; k <= (int)span && bridge_ok; k++) {
-				const TileIndex wt = TileXY((int)TileX(cur) + stepx * k, (int)TileY(cur) + stepy * k);
-				if (!IsValidTile(wt)) { bridge_ok = false; break; }
-				if (GetTileType(wt) != TileType::Water) continue;
-				clear_ramp_rail(prev_ramp);
-				auto r = Command<Commands::BuildBridge>::Do(flags, wt, prev_ramp, TransportType::Rail, btype, this->pending.rail_type, INVALID_ROADTYPE);
-				if (!r.Succeeded()) {
-					bridge_ok = false;
-					bridge_err = r.GetErrorMessage();
-					break;
+			/* CmdBuildBridge(tile_end, tile_start) builds the whole span
+			 * BETWEEN the two banks: every water tile in between becomes a
+			 * bridge deck. Both ramps must be free of plain rail, otherwise
+			 * the engine answers STR_ERROR_MUST_REMOVE_RAILROAD_TRACK
+			 * (0x105F) and the corridor is torn apart at the far bank. */
+			auto res = Command<Commands::BuildBridge>::Do(flags, next, cur, TransportType::Rail, btype, this->pending.rail_type, INVALID_ROADTYPE);
+			if (!res.Succeeded()) {
+				/* Crooked shore: CmdBuildBridge accepts a ramp only when the tile is
+				 * flat or inclined exactly along the bridge axis. Level both ends
+				 * and retry once, exactly what a human player does by hand. */
+				const bool ramp_ok = FlattenTileForRamp(cur) && FlattenTileForRamp(next);
+				if (ramp_ok) {
+					res = Command<Commands::BuildBridge>::Do(flags, next, cur, TransportType::Rail, btype, this->pending.rail_type, INVALID_ROADTYPE);
 				}
-				prev_ramp = wt;
 			}
-			if (!bridge_ok) {
+			if (!res.Succeeded()) {
 				this->pending.build_failed = true;
 				this->pending.build_fail_reason = "bridge_build";
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE_FAIL",
 					"@" + std::to_string(cur.base()) + " -> " + std::to_string(next.base()) +
 					" span=" + std::to_string(span) + " type=" + std::to_string(btype) +
-					" strid=" + std::to_string(bridge_err.base()) +
+					" strid=" + std::to_string(res.GetErrorMessage().base()) +
 					" | map:\n" + DumpTrackArea(cur, 6));
 			} else {
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE",
