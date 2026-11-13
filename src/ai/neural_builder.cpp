@@ -1,4 +1,4 @@
-﻿#include "../stdafx.h"
+#include "../stdafx.h"
 #include "neural_builder.h"
 #include "neural_bridge.h"
 #include "strategic_planner.h"
@@ -47,12 +47,12 @@
 
 /*
  * ============================================================================
- * NATIVE C++ RAILWAY BUILDER вЂ” ADMIRAL-AI ARCHITECTURE
+ * NATIVE C++ RAILWAY BUILDER — ADMIRAL-AI ARCHITECTURE
  * ============================================================================
  * Reference: OpenTTD AdmiralAI (railroutebuilder.nut, railpathfinder.nut)
  *
  * Core Invariants:
- * 1. Directional A*: nodes are (cur, prev). 90В° turns PROHIBITED in neighbor gen.
+ * 1. Directional A*: nodes are (cur, prev). 90° turns PROHIBITED in neighbor gen.
  * 2. Station tiles strictly blocked in pathfinder (never cuts through platforms).
  * 3. Platform approach vector enforced: A* starts with [exit_tile, platform_end_tile].
  * 4. Throats built AFTER pathfinding: orientation derived from actual arrival tile.
@@ -205,7 +205,7 @@ static Track SimulateDragTrack(TileIndex from, TileIndex tile, TileIndex &to)
 
 /**
  * Direction-aware A* pathfinder equivalent to AdmiralAI RailPF.
- * Enforces: approach vector, no 90В° turns, station blocking, bridge hops.
+ * Enforces: approach vector, no 90° turns, station blocking, bridge hops.
  */
 static bool FindDirectionalRailPath(
 	TileIndex start_tile, TileIndex start_prev,
@@ -228,7 +228,7 @@ static bool FindDirectionalRailPath(
 
 	/* The corridor must LEAVE the portal along the platform axis: the portal
 	 * tile already carries a straight rail on that axis, so a perpendicular exit
-	 * would need a second straight rail on the same tile — a diamond crossing
+	 * would need a second straight rail on the same tile � a diamond crossing
 	 * (CROSS_GUARD) that tears the ring apart.
 	 * The goal side always enforced this through the arrival-vector check; the
 	 * start side had no such rule and produced the crossing on the very first
@@ -290,7 +290,7 @@ static bool FindDirectionalRailPath(
 			/* The corridor must arrive at the goal portal ALONG the platform axis:
 			 * the portal tile already carries a straight rail on that axis, and a
 			 * perpendicular arrival would need a second straight on the same tile
-			 * — a diamond crossing that tears the ring apart.
+			 * � a diamond crossing that tears the ring apart.
 			 * A wrong arrival is NOT a valid fallback: it used to be accepted as
 			 * "alt_goal" and produced exactly those broken rings. The node is
 			 * discarded and the search continues looking for a proper arrival. */
@@ -335,15 +335,15 @@ static bool FindDirectionalRailPath(
 
 			/* Hard rule on the first step: continue straight along the portal
 			 * axis. Without it the corridor could leave the platform sideways
-			 * and lay a perpendicular straight on the portal tile — a diamond. */
+			 * and lay a perpendicular straight on the portal tile � a diamond. */
 			if (diag_start && (start_dir_dx != 0 || start_dir_dy != 0)) {
 				if (dxs[i] != start_dir_dx || dys[i] != start_dir_dy) { rej("portal-axis"); continue; }
 			}
 
-			// AdmiralAI invariant: never turn 180В° back
+			// AdmiralAI invariant: never turn 180° back
 			if (cur.prev != INVALID_TILE && next == cur.prev) { rej("180"); continue; }
 
-			// AdmiralAI invariant: PROHIBIT 90В° TURNS
+			// AdmiralAI invariant: PROHIBIT 90° TURNS
 			// If we entered with (in_dx, in_dy), we cannot immediately make a sharp turn
 			// that reverses the perpendicular component.
 			if (in_dx != 0 && dxs[i] == -in_dx) { rej("revx"); continue; }
@@ -458,7 +458,7 @@ static bool FindDirectionalRailPath(
 					case TileType::House:        step_cost += 20000; break; // demolish a house: angry town
 					/* Roads are a trap: authority rating blocks their demolition,
 					 * and the inevitable BUILD_FAIL rips the loop open. Refuse
-					 * road tiles even in the relaxed pass — EXCEPT within two
+					 * road tiles even in the relaxed pass � EXCEPT within two
 					 * tiles of either portal, where the station plot often sits
 					 * on a street and refusing it killed the search at nodes=1. */
 					case TileType::Road:
@@ -512,7 +512,7 @@ static bool FindDirectionalRailPath(
 
 	/* Remove self-intersections. The A* state is (tile, prev, last_turn), so it
 	 * may legitimately visit the SAME tile twice through different directions.
-	 * The corridor would then need two different pieces on that tile — a
+	 * The corridor would then need two different pieces on that tile � a
 	 * diamond crossing (CROSS_GUARD) that tears the ring apart.
 	 * Cutting the cycle keeps the path connected and the topology simple.
 	 * The START (portal) and the GOAL (portal) MUST survive: the loop body
@@ -570,7 +570,7 @@ static TileIndex PlatTile(TileIndex site, Axis ax, int offset)
  * Clear the plot so the station command can build on it.
  *
  * The plot tiles must already share one level (the site finder guarantees
- * that), so no terraforming is needed here — the engine draws the
+ * that), so no terraforming is needed here � the engine draws the
  * foundations itself.
  */
 static bool ClearAndFlattenArea(TileIndex site, uint w, uint h)
@@ -843,7 +843,7 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 							TileType tt = GetTileType(t);
 							/* Houses and roads are bulldozed by the station command
 							 * itself (CheckFlatLandRailStation clears the plot), so
-							 * they must not veto the plot — near a town they cover
+							 * they must not veto the plot � near a town they cover
 							 * EVERY plot. They only cost rating points, which the
 							 * scoring below accounts for. Industries and water are
 							 * never demolished. */
@@ -1246,7 +1246,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	/* Check the rolling stock BEFORE building anything. A line whose cargo has
 	 * no wagon at all (e.g. a factory that only produces livestock in a set
 	 * without a livestock van) used to be built completely and only then die
-	 * with "No compatible wagon" — hours of track for nothing. */
+	 * with "No compatible wagon" � hours of track for nothing. */
 	{
 		CargoType want_cargo = INVALID_CARGO;
 		if (decision.action == "BUILD_PASSENGER") {
@@ -1291,7 +1291,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	/* Check the rolling stock BEFORE building anything. A line whose cargo has
 	 * no wagon at all (e.g. a factory that only produces livestock in a set
 	 * without a livestock van) used to be built completely and only then die
-	 * with "No compatible wagon" — hours of track for nothing. */
+	 * with "No compatible wagon" � hours of track for nothing. */
 	{
 		CargoType want_cargo = INVALID_CARGO;
 		if (decision.action == "BUILD_PASSENGER") {
@@ -1474,7 +1474,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 
 	/* 2-track stations (throughput/hub-ready): both platforms built and joined
 	 * by front-end crossovers so row 1 is reachable. The active 1-train loop
-	 * stays on row 0 (proven topology) — row 1 is capacity for a second consist
+	 * stays on row 0 (proven topology) � row 1 is capacity for a second consist
 	 * / parallel load-unload, wired in without risking the current ring. */
 	const bool two_track = (site_a.tracks >= 2 && site_b.tracks >= 2);
 	const uint row_out = 0;
@@ -1557,7 +1557,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 
 	/* The throat connector tiles (gap/cont) already carry the platform-axis rail.
 	 * A corridor that wanders over them would lay a perpendicular straight on top
-	 * of that rail — a diamond crossing that tears the ring. They are not path
+	 * of that rail � a diamond crossing that tears the ring. They are not path
 	 * endpoints (only the four *portal* tiles are), so block them explicitly.
 	 * All rows are blocked: the 2-track throat lays a merge curve on the side
 	 * rows, which is just as incompatible with a crossing corridor. */
@@ -1752,25 +1752,43 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		}
 	}
 
-	/* Corridor proven вЂ” now it is safe to spend money on the stations. */
+	/* Corridor proven — now it is safe to spend money on the stations. */
 	auto flags_st = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
 	auto build_station = [&](StationSiteResult &s, uint len, Track tr) -> bool {
 		if (s.existing) return true;
+		CommandCost last_error = CMD_ERROR;
+		StringID last_strid = INVALID_STRING_ID;
 		auto try_build = [&](uint tracks) {
 			bool ok = ClearAndFlattenArea(s.site,
 				(s.axis == Axis::X) ? len : tracks,
 				(s.axis == Axis::X) ? tracks : len);
 			if (!ok) return false;
-			return Command<Commands::BuildRailStation>::Do(
+			auto res = Command<Commands::BuildRailStation>::Do(
 				flags_st, s.site, target_rt, s.axis, tracks, len,
-				STAT_CLASS_DFLT, 0, StationID::Invalid(), true).Succeeded();
+				STAT_CLASS_DFLT, 0, StationID::Invalid(), true);
+			last_strid = res.GetErrorMessage();
+			return res.Succeeded();
 		};
 		if (s.tracks >= 2 && !try_build(s.tracks)) {
 			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "STATION_FALLBACK",
-				"2-track build failed @" + std::to_string(s.site.base()) + ", falling back to 1 track");
+				"2-track build failed @" + std::to_string(s.site.base()) +
+				"(" + std::to_string((int)TileX(s.site)) + "," + std::to_string((int)TileY(s.site)) + ")" +
+				" strid=" + std::to_string(last_strid.base()) +
+				", falling back to 1 track");
 			s.tracks = 1;
 		}
-		if (s.tracks < 2) return try_build(1);
+		if (s.tracks < 2) {
+			if (!try_build(1)) {
+				AIThoughtLog::GetInstance().LogStep(decision.company.base(), "STATION_FAIL",
+					"@" + std::to_string(s.site.base()) +
+					"(" + std::to_string((int)TileX(s.site)) + "," + std::to_string((int)TileY(s.site)) + ")" +
+					" axis=" + std::to_string((int)s.axis) +
+					" len=" + std::to_string(len) +
+					" strid=" + std::to_string(last_strid.base()) +
+					" | map:\n" + DumpTrackArea(s.site, 6));
+			}
+			return try_build(1);
+		}
 		return true;
 	};
 	bool station_a_ok = build_station(site_a, a_len, track_a);
@@ -1842,7 +1860,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			/* dir*1: straight signal block on this track. */
 			prep(side_gap); lay(side_gap, straight);
 
-			/* dir*2 on side track: "прямая + поворот" merging into main.
+			/* dir*2 on side track: "������ + �������" merging into main.
 			 * Straight connects back to side_gap; curve bends toward main corridor. */
 			prep(side_merge); lay(side_merge, straight);
 			{
@@ -1928,7 +1946,7 @@ static TrackBits TileRailBits(TileIndex t)
 /**
  * True when this tile has a rail piece that leaves through the given diagonal
  * direction. This is the only honest adjacency test: DiagdirReachesTracks()
- * answers what a vehicle ENTERING from that side may still reach (90В° turns
+ * answers what a vehicle ENTERING from that side may still reach (90° turns
  * included), so it reports false seams on perfectly good curves.
  * TrackExitdirToTrackdir() is the canonical "track + exit direction" lookup.
  */
@@ -2114,7 +2132,7 @@ static bool ReshapeSlopeForRail(TileIndex tile, Track piece)
 /**
  * Terrain cannot be terraformed flat in one go: raise the low corners one level
  * at a time until the tile is level. Used to fix a crooked shore before a
- * bridge ramp is laid вЂ” CmdBuildBridge accepts a ramp tile only when it is flat
+ * bridge ramp is laid — CmdBuildBridge accepts a ramp tile only when it is flat
  * or inclined exactly along the bridge axis.
  */
 static bool FlattenTileForRamp(TileIndex tile)
@@ -2135,7 +2153,7 @@ static bool FlattenTileForRamp(TileIndex tile)
 /**
  * Pick a bridge type that actually spans this length. Type 0 is not universal:
  * every spec has its own min_length/max_length and availability year, while the
- * pathfinder's QueryCost probe only checks the global max length вЂ” so it
+ * pathfinder's QueryCost probe only checks the global max length — so it
  * happily "confirms" a crossing that CmdBuildBridge later refuses.
  *
  * @param bridge_len length between the two end tiles, ramps not counted.
@@ -2214,7 +2232,7 @@ void NeuralBuilder::RollbackPendingBuild()
 				}
 			}
 		}
-		/* Throat/stray rail cleanup: generous box around station (±5 along axis, ±(tracks+1) perp).
+		/* Throat/stray rail cleanup: generous box around station (�5 along axis, �(tracks+1) perp).
 		 * Skip Station tiles to avoid damaging an existing/reused station. */
 		const int ax_len = (int)len + 5;
 		const int pr_len = (int)trk + 2;
@@ -2255,7 +2273,7 @@ bool NeuralBuilder::BuildOneTileStage()
 				"Outbound complete. Building inbound return corridor.");
 			return true;
 		} else {
-			// Both corridors complete вЂ” log connectivity but never block on it:
+			// Both corridors complete — log connectivity but never block on it:
 			// the bit-level check is too strict and rejects visually intact loops.
 			/* Density/clamp guard: log the exact chain ends so a seam that does
 			 * not connect is identifiable without guessing. */
@@ -2283,7 +2301,7 @@ bool NeuralBuilder::BuildOneTileStage()
 				int missing_count = 0;
 				for (auto *vec : { &ob, &ib }) {
 					for (TileIndex t : *vec) {
-						/* Bridge and tunnel ramps carry no plain rail bits вЂ” the
+						/* Bridge and tunnel ramps carry no plain rail bits — the
 						 * deck is the same structure. Not a missing piece. */
 						if (GetTileType(t) == TileType::TunnelBridge) continue;
 						if (TileRailBits(t).Any()) continue;
@@ -2308,7 +2326,7 @@ bool NeuralBuilder::BuildOneTileStage()
 						TileIndex y = (*vec)[k + 1];
 						if (DistanceManhattan(x, y) != 1) {
 						/* A gap in the path vector: only a bridge span may
-						 * explain it. Anything else is a hole in the ring —
+						 * explain it. Anything else is a hole in the ring �
 						 * the train drives into it and reverses forever. */
 						const TileIndex far = GetOtherTunnelBridgeEnd(x);
 						if (far != y) {
@@ -2341,7 +2359,7 @@ bool NeuralBuilder::BuildOneTileStage()
 			if (this->pending.build_failed) {
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "RING_INCOMPLETE",
 					"Build had failures (" + (this->pending.build_fail_reason.empty() ? "unknown" : this->pending.build_fail_reason) +
-					") — depot/fleet skipped. A->B=" + std::to_string(a_to_b) + " B->A=" + std::to_string(b_to_a));
+					") � depot/fleet skipped. A->B=" + std::to_string(a_to_b) + " B->A=" + std::to_string(b_to_a));
 				StrategicPlanner::GetInstance().RecordFailedRoute(this->pending.origin_id, this->pending.dest_id,
 					"corridor torn: " + (this->pending.build_fail_reason.empty() ? "build failure" : this->pending.build_fail_reason));
 			} else {
@@ -2375,10 +2393,10 @@ bool NeuralBuilder::BuildOneTileStage()
 	UpdateSignalsInBuffer(); // ensure the global signal buffer is empty before touching rails
 
 	TileType tt = GetTileType(cur);
-	// Never lay track on station tiles вЂ” only connect at portal/entry-exit points.
+	// Never lay track on station tiles — only connect at portal/entry-exit points.
 	if (tt == TileType::Station) {
 		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SKIP",
-			"Skipping station tile @" + std::to_string(cur.base()) + " вЂ” corridor connects only at portals.");
+			"Skipping station tile @" + std::to_string(cur.base()) + " — corridor connects only at portals.");
 		this->pending.path_index++;
 		this->pending.next_step_tick = TimerGameTick::counter + this->pending.ticks_per_step;
 		return true;
@@ -2386,7 +2404,7 @@ bool NeuralBuilder::BuildOneTileStage()
 
 	/* A bridge or tunnel ramp already carries its own rail deck. Laying rail on
 	 * it again either fails or rewrites the tile into plain rail, which tears the
-	 * span apart and leaves the far bank orphaned — skip such tiles outright. */
+	 * span apart and leaves the far bank orphaned � skip such tiles outright. */
 	if (tt == TileType::TunnelBridge) {
 		this->pending.path_index++;
 		this->pending.next_step_tick = TimerGameTick::counter + this->pending.ticks_per_step;
@@ -2395,7 +2413,7 @@ bool NeuralBuilder::BuildOneTileStage()
 
 	/* Sanity: never terraform or lay rail on water (foundation spam / nonsense).
 	 * Bridge crossings are handled by the hop branch above; a raw water tile in
-	 * the corridor path means the plan is inconsistent — fail and roll back. */
+	 * the corridor path means the plan is inconsistent � fail and roll back. */
 	if (tt == TileType::Water) {
 		this->pending.build_failed = true;
 		this->pending.build_fail_reason = "water_in_path";
@@ -2665,7 +2683,7 @@ bool NeuralBuilder::BuildDepotStage()
 	Track throat_exit = Track::Invalid;
 
 	/* Depot sits on the return leg (B->A): the train leaves it heading to A,
-	 * so its first order is "load at A" вЂ” no empty first run to the unload
+	 * so its first order is "load at A" — no empty first run to the unload
 	 * station B (that was the "idling freight train" bug). */
 	// Search in the middle of the inbound corridor, kept well away from both
 	// station portals: a depot curve glued right behind a station exit looked
@@ -2708,7 +2726,7 @@ bool NeuralBuilder::BuildDepotStage()
 			if (!IsValidTile(adj) || !IsTileFlat(adj)) continue;
 
 			/* Trees are free to fell; anything else stays untouched unless it is
-			 * already clear — a depot plot must not cost a city house. */
+			 * already clear � a depot plot must not cost a city house. */
 			const TileType adj_type = GetTileType(adj);
 			if (adj_type != TileType::Clear) {
 				if (adj_type != TileType::Trees) continue;
@@ -2746,7 +2764,7 @@ bool NeuralBuilder::BuildDepotStage()
 			 * leave it towards the loading station (the n_tile side). Only ONE
 			 * corner bit may be added to the corridor tile: the corner has to
 			 * connect the shed side with the corridor side. Adding the wrong
-			 * corner leaves the shed unreachable — the train then reverses
+			 * corner leaves the shed unreachable � the train then reverses
 			 * forever with "line_end_no_track" at the tile next to the depot. */
 			auto dir_between = [](TileIndex from, TileIndex to) -> DiagDirection {
 				const int dx = (int)TileX(to) - (int)TileX(from);
@@ -2774,7 +2792,7 @@ bool NeuralBuilder::BuildDepotStage()
 			 * already carries its straight track, so testing the union of the
 			 * bits would be satisfied by that straight piece and pick a corner
 			 * that hooks the shed to the WRONG side of the line. The train then
-			 * leaves the shed and hits the end of the rail — exactly the
+			 * leaves the shed and hits the end of the rail � exactly the
 			 * "line_end_no_track" loop at the depot. */
 			Track corner = Track::Invalid;
 			{
@@ -2803,7 +2821,7 @@ bool NeuralBuilder::BuildDepotStage()
 			 * path: the train enters from the shed and must leave towards the
 			 * loading station. If the straight rail already leads to the shed
 			 * side, the junction offers the train a second way out and it
-			 * drives past the shed into the dead end of the ring — the
+			 * drives past the shed into the dead end of the ring � the
 			 * endless "line_end_no_track" next to the depot.
 			 * The straight rail must therefore lead to to_next and NOT to
 			 * to_depot. */
@@ -2929,7 +2947,7 @@ bool NeuralBuilder::BuildSignalsStage()
 
 	/* AdmiralAI SignalPath: one-way PBS signals every ~50 tiles along the driven
 	 * path. One-way means the train physically cannot drive backwards through
-	 * them вЂ” the "reverses at stations" class of bugs dies here. Signals are
+	 * them — the "reverses at stations" class of bugs dies here. Signals are
 	 * placed on straight plain-rail tiles only, skipping platforms and the
 	 * depot throat. */
 	constexpr int SIGNAL_SPACING = 30; // in path tile indices
@@ -3125,7 +3143,7 @@ bool NeuralBuilder::BuildFleetStage()
 		return false;
 	}
 
-	// Buy wagons: fill the platform вЂ” one wagon per platform tile minus the loco.
+	// Buy wagons: fill the platform — one wagon per platform tile minus the loco.
 	/* Wagons are shorter than a tile, so a 3-tile platform takes a loco plus
 	 * four wagons. Size the consist by haul budget, not by platform tiles. */
 	int want_wagons = std::clamp<int>((int)this->pending.platform_length + 1, 2, 5);
