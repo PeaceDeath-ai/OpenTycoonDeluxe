@@ -666,7 +666,7 @@ struct StationSiteResult {
 	bool success = false;
 };
 
-static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat, int level, uint *houses_out);
+static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, int level, uint *houses_out);
 
 /**
  * Level (height) a tile reaches when flattened to its highest corner.
@@ -940,7 +940,7 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 					 * The portal tiles must share the platform level, otherwise the
 					 * rail cannot leave the platform. */
 					uint portal_houses = 0;
-					if (!PortalEndsBuildable(candidate, ax, tracks, length, false, level, &portal_houses)) { rej_portal++; continue; }
+					if (!PortalEndsBuildable(candidate, ax, tracks, length, level, &portal_houses)) { rej_portal++; continue; }
 					houses += portal_houses;
 
 					/* The whole point of the station is to collect from this
@@ -990,7 +990,7 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
  *  rail cannot leave the platform. -1 disables the level check.
  *  @param houses_out Receives the number of houses/roads in the portal strip
  *  (they get bulldozed by the corridor builder). */
-static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, bool require_flat, int level, uint *houses_out)
+static bool PortalEndsBuildable(TileIndex site, Axis axis, uint tracks, uint len, int level, uint *houses_out)
 {
 	const int bx = (int)TileX(site);
 	const int by = (int)TileY(site);
@@ -1159,7 +1159,7 @@ static StationSiteResult FindExistingRailStation(CompanyID company, TileIndex in
 		cand.success = true;
 
 		/* An existing station glued to an industry/town is a dead end for the loop. */
-		if (!PortalEndsBuildable(cand.site, cand.axis, cand.tracks, cand.plat_len, false, -1, nullptr)) continue;
+		if (!PortalEndsBuildable(cand.site, cand.axis, cand.tracks, cand.plat_len, -1, nullptr)) continue;
 
 		const int cand_tracks = (int)cand.tracks;
 		/* Prefer a station that already acts as a hub (covers more enterprises),
@@ -1422,7 +1422,6 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	/* Two platforms by default: throughput (parallel load/unload, hub nodes)
 	 * needs tracks, not just length. Crossovers are wired below so the second
 	 * row is reachable. Fall back to 1 track when no 2-track plot fits. */
-	const bool asked_double = decision.tracks > 1;
 	/* Train length must follow the haul, not a fixed 3-tile stub: on a 200+
 	 * tile run two wagons earn less than the maintenance they burn. */
 	const uint route_dist = DistanceManhattan(tile_a, tile_b);
@@ -1483,7 +1482,6 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	};
 	StationSiteResult site_a = find_site(tile_a, false);
 	StationSiteResult site_b = find_site(tile_b, false);
-	const uint want_tracks = std::max(site_a.tracks, site_b.tracks);
 
 	if (!site_a.success || !site_b.success) {
 		/* The breakdown comes from the LAST search (site_b). Run the failing side
@@ -1558,7 +1556,6 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	 * by front-end crossovers so row 1 is reachable. The active 1-train loop
 	 * stays on row 0 (proven topology) � row 1 is capacity for a second consist
 	 * / parallel load-unload, wired in without risking the current ring. */
-	const bool two_track = (site_a.tracks >= 2 && site_b.tracks >= 2);
 	const uint row_out = 0;
 	const uint row_in  = 0;
 
@@ -1857,7 +1854,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 
 	/* Corridor proven — now it is safe to spend money on the stations. */
 	auto flags_st = DoCommandFlags{DoCommandFlag::Execute, DoCommandFlag::Auto};
-	auto build_station = [&](StationSiteResult &s, uint len, Track tr) -> bool {
+	auto build_station = [&](StationSiteResult &s, uint len) -> bool {
 		if (s.existing) return true;
 		CommandCost last_error = CMD_ERROR;
 		StringID last_strid = INVALID_STRING_ID;
@@ -1907,8 +1904,8 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			a_len = site_a.plat_len;
 			b_len = site_b.plat_len;
 		}
-		station_a_ok = build_station(site_a, a_len, track_a);
-		station_b_ok = build_station(site_b, b_len, track_b);
+		station_a_ok = build_station(site_a, a_len);
+		station_b_ok = build_station(site_b, b_len);
 		if (station_a_ok && station_b_ok) break;
 		if (!station_a_ok) rejected_sites.insert(site_a.site.base());
 		if (!station_b_ok) rejected_sites.insert(site_b.site.base());
@@ -3542,7 +3539,7 @@ bool NeuralBuilder::BuildFleetStage()
 	return true;
 }
 
-void NeuralBuilder::AuditOperationalRoutes(CompanyID company)
+void NeuralBuilder::AuditOperationalRoutes([[maybe_unused]] CompanyID company)
 {
 	this->AdvanceBuild();
 }
