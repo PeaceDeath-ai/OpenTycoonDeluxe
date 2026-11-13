@@ -602,12 +602,18 @@ static bool ClearAndFlattenArea(TileIndex site, uint w, uint h)
 				continue;
 			}
 			/* Houses and roads are cleared by the station command itself
-			 * (CheckFlatLandRailStation). Clearing them here as well would
-			 * burn the company's clearing limit twice and hit the town
-			 * rating penalty twice. A refusal (rating) must not veto the
-			 * whole plot: let the station command report the real error. */
+			 * (CheckFlatLandRailStation) — but that command runs with the
+			 * Auto flag, and the engine REFUSES to bulldoze a house with
+			 * the Auto flag (ClearTile_Town: STR_ERROR_BUILDING_MUST_BE_
+			 * DEMOLISHED). The same refusal came back as a failed station
+			 * build 113 times in a row. A manual demolition (no Auto flag)
+			 * does work, so do that here and report the truth. */
 			UpdateSignalsInBuffer();
-			Command<Commands::LandscapeClear>::Do(flags, t);		}
+			const auto manual_flags = DoCommandFlags{DoCommandFlag::Execute};
+			if (!Command<Commands::LandscapeClear>::Do(manual_flags, t).Succeeded()) {
+				/* The house could not be removed: the plot is unusable. */
+				return false;
+			}		}
 	}
 	return true;
 }
