@@ -866,6 +866,9 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 							 * STR_ERROR_MUST_REMOVE_ROAD_FIRST: the station
 							 * command does not remove it. */
 							if (tt == TileType::Road) { ok = false; blocked_bad = true; break; }
+							/* A depot cannot be bulldozed either
+							 * (STR_ERROR_BUILDING_MUST_BE_DEMOLISHED). */
+							if (IsRailDepotTile(t)) { ok = false; blocked_bad = true; break; }
 							/* The tile the station must serve (industry tile or
 							 * town centre) must survive: bulldozing it destroys
 							 * the industry or the town itself. */
