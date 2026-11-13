@@ -4123,8 +4123,26 @@ static bool TrainLocoHandler(Train *consist, bool mode)
 		 * nothing dramatic happens, so a dead stop can be traced back. */
 		if ((TimerGameTick::counter % 500) == 0) {
 			LogTrainEvent(consist, "TRAIN_TICK",
-				fmt::format("wait={} order_detail={}", (int)consist->wait_counter,
-					(int)to_underlying(consist->current_order.GetType())));
+				fmt::format("wait={} order_detail={} cargo={} cap={} last_load_st={}",
+					(int)consist->wait_counter,
+					(int)to_underlying(consist->current_order.GetType()),
+					(int)consist->cargo_type,
+					(int)consist->cargo_cap,
+					(int)consist->last_loading_station.base()));
+		}
+		/* Loading diagnosis: a train that waits at a platform for cargo it
+		 * will never get stands there for the rest of the game. Say what it
+		 * waits for and where. */
+		if (consist->current_order.IsType(OT_LOADING) && consist->wait_counter > 100 &&
+				(consist->wait_counter % 500) == 0) {
+			LogTrainEvent(consist, "TRAIN_LOAD_WAIT",
+				fmt::format("wait={} cargo={} cap={} station={} load_type={} refit={}",
+					(int)consist->wait_counter,
+					(int)consist->cargo_type,
+					(int)consist->cargo_cap,
+					(int)consist->last_station_visited.base(),
+					(int)to_underlying(consist->current_order.GetLoadType()),
+					(int)consist->current_order.GetRefitCargo()));
 		}
 	}
 

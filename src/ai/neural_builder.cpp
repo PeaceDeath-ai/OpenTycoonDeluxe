@@ -3066,6 +3066,11 @@ bool NeuralBuilder::BuildFleetStage()
 		 * transports, so judge it by that. */
 		const CargoType default_cargo = e->GetDefaultCargoType();
 		const CargoType label_cargo = GetCargoTypeByLabel(VehicleCargoLabel(e));
+		/* A wagon without cargo capacity can never haul anything: the train
+		 * stands at the platform for ever with an empty wagon. For freight we
+		 * therefore insist on real capacity. */
+		const bool passenger_wagon = (label_cargo == GetCargoTypeByLabel(CT_PASSENGERS));
+		if (!passenger_wagon && !e->CanCarryCargo()) continue;
 		const bool hauls_wanted = (freight_cargo != INVALID_CARGO) &&
 			(default_cargo == freight_cargo || label_cargo == freight_cargo ||
 			 GetUnionOfArticulatedRefitMasks(e->index, true).Test(freight_cargo));
@@ -3147,6 +3152,26 @@ bool NeuralBuilder::BuildFleetStage()
 			}
 			tail = wvid;
 			wagons_bought++;
+		}
+	}
+
+	/* A consist that cannot carry anything stands at the platform for ever.
+	 * Catch it here instead of watching an idle train in the log. */
+	{
+		Vehicle *v = Vehicle::GetIfValid(vid);
+		const uint cap = (v != nullptr) ? (uint)v->cargo_cap : 0;
+		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "CONSIST_OK",
+			"veh=" + std::to_string(vid.base()) +
+			" wagons=" + std::to_string(wagons_bought) +
+			" cargo=" + std::to_string((int)freight_cargo) +
+			" cargo_type=" + std::to_string((v != nullptr) ? (int)v->cargo_type : -1) +
+			" cap=" + std::to_string(cap) +
+			" pax=" + std::to_string(this->pending.is_passenger ? 1 : 0));
+		if (!this->pending.is_passenger && cap == 0) {
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "FLEET_FAIL",
+				"consist has no cargo capacity; the train would stand at the platform for ever.");
+			this->pending.active = false;
+			return false;
 		}
 	}
 
