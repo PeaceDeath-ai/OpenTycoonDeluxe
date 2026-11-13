@@ -2830,6 +2830,25 @@ bool NeuralBuilder::BuildDepotStage()
 				continue;
 			}
 
+			/* A curve may not follow another curve. The engine cannot route a
+			 * train through a double curve: the train drives into the first
+			 * curve and stops there ("line_end_no_track" right next to the
+			 * shed). The shed adds a curve to the corridor tile, so the tile
+			 * the train leaves towards must carry a STRAIGHT piece. */
+			const TrackBits next_bits = TileRailBits(n_tile);
+			const bool next_is_straight = (next_bits == TrackBits{Track::X}) || (next_bits == TrackBits{Track::Y});
+			const bool prev_is_straight = (TileRailBits(p_tile) == TrackBits{Track::X}) || (TileRailBits(p_tile) == TrackBits{Track::Y});
+			if (!next_is_straight || !prev_is_straight) {
+				UpdateSignalsInBuffer();
+				Command<Commands::LandscapeClear>::Do(flags, adj);
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "DEPOT_BRANCH_FAIL",
+					"double curve @" + std::to_string(track_tile.base()) +
+					" next_bits=" + std::to_string((int)next_bits.base()) +
+					" prev_bits=" + std::to_string((int)TileRailBits(p_tile).base()) +
+					" (a curve may not follow a curve), plot skipped");
+				continue;
+			}
+
 			UpdateSignalsInBuffer();
 			const bool laid = Command<Commands::BuildRail>::Do(flags, track_tile, this->pending.rail_type, corner, true).Succeeded();
 			if (!laid) {
