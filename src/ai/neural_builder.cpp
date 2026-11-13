@@ -3138,6 +3138,7 @@ bool NeuralBuilder::BuildFleetStage()
 		want_wagons = std::min(want_wagons, max_units - 1);
 	}
 	int wagons_bought = 0;
+	uint wagon_cap_total = 0;
 	if (!wagon_candidates.empty()) {
 		/* CmdBuildVehicle ignores the cargo asked for when the wagon cannot
 		 * haul it: the wagon keeps its default cargo with zero capacity.
@@ -3205,6 +3206,7 @@ bool NeuralBuilder::BuildFleetStage()
 					Command<Commands::SellVehicle>::Do(flags, wvid, false, false, ClientID::Invalid);
 					continue;
 				}
+				if (wv != nullptr) wagon_cap_total += wv->cargo_cap;
 			}
 			tail = wvid;
 			wagons_bought++;
@@ -3229,18 +3231,19 @@ bool NeuralBuilder::BuildFleetStage()
 	}
 
 	/* A consist that cannot carry anything stands at the platform for ever.
-	 * Catch it here instead of watching an idle train in the log. */
+	 * Catch it here instead of watching an idle train in the log.
+	 * NOTE: cargo_cap is the capacity of ONE vehicle; the locomotive has none,
+	 * so the capacity of the whole train is the sum over the wagons. */
 	{
 		Vehicle *v = Vehicle::GetIfValid(vid);
-		const uint cap = (v != nullptr) ? (uint)v->cargo_cap : 0;
 		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "CONSIST_OK",
 			"veh=" + std::to_string(vid.base()) +
 			" wagons=" + std::to_string(wagons_bought) +
 			" cargo=" + std::to_string((int)freight_cargo) +
-			" cargo_type=" + std::to_string((v != nullptr) ? (int)v->cargo_type : -1) +
-			" cap=" + std::to_string(cap) +
+			" head_cargo_type=" + std::to_string((v != nullptr) ? (int)v->cargo_type : -1) +
+			" wagon_cap_total=" + std::to_string(wagon_cap_total) +
 			" pax=" + std::to_string(this->pending.is_passenger ? 1 : 0));
-		if (!this->pending.is_passenger && cap == 0) {
+		if (!this->pending.is_passenger && wagon_cap_total == 0) {
 			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "FLEET_FAIL",
 				"consist has no cargo capacity; the train would stand at the platform for ever.");
 			this->pending.active = false;
