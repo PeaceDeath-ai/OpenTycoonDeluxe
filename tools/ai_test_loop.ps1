@@ -34,8 +34,11 @@ function Start-Game {
     $rp = Join-Path $build 'openttd_run.log'
     if (Test-Path $rp) { Remove-Item $rp -Force -ErrorAction SilentlyContinue }
     $env:OTT_OPEN_AI_CHALLENGE = '1'
+    # The DX12 window stalls its present loop when it loses focus and the
+    # game stops ticking (the log stops growing while the process lives).
+    # The plain GDI driver keeps running headless-ish and never stalls.
     Start-Process -FilePath 'cmd.exe' `
-        -ArgumentList "/c `".\openttd.exe -v win32-dx12 -g > `"$rp`" 2>&1`"" `
+        -ArgumentList "/c `".\openttd.exe -v win32 -g > `"$rp`" 2>&1`"" `
         -WorkingDirectory $build -WindowStyle Hidden
     Start-Sleep -Seconds 10
     (Get-Process openttd -ErrorAction SilentlyContinue | Select-Object -First 1).Id
