@@ -27,8 +27,10 @@ function Start-Game {
     }
     $env:OTT_OPEN_AI_CHALLENGE = '1'
     $env:OTT_MONITOR = '2'
+    # The null video driver keeps the run headless: the DX12 window stalls
+    # its present loop when it loses focus and the game stops ticking.
     Start-Process -FilePath 'cmd.exe' `
-        -ArgumentList "/c `".\openttd.exe -v win32-dx12 -g > `"$outLog`" 2>&1`"" `
+        -ArgumentList "/c `".\openttd.exe -v null -g > `"$outLog`" 2>&1`"" `
         -WorkingDirectory $build -WindowStyle Hidden
     Start-Sleep -Seconds 10
     (Get-Process openttd -ErrorAction SilentlyContinue | Select-Object -First 1).Id
