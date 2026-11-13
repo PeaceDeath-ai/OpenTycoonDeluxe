@@ -862,6 +862,10 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 							 * whole line dies on it. Do not even try such a
 							 * plot. */
 							if (tt == TileType::Object) { ok = false; blocked_bad = true; break; }
+							/* A road on the plot answers
+							 * STR_ERROR_MUST_REMOVE_ROAD_FIRST: the station
+							 * command does not remove it. */
+							if (tt == TileType::Road) { ok = false; blocked_bad = true; break; }
 							/* The tile the station must serve (industry tile or
 							 * town centre) must survive: bulldozing it destroys
 							 * the industry or the town itself. */
