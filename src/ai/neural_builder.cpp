@@ -3195,6 +3195,17 @@ bool NeuralBuilder::BuildFleetStage()
 					"MoveRailVehicle failed. strid=" + std::to_string(mv.GetErrorMessage().base()));
 				continue;
 			}
+			/* The capacity is only settled once the wagon is coupled to the
+			 * consist: check it here and scrap a useless wagon. */
+			{
+				Vehicle *wv = Vehicle::GetIfValid(wvid);
+				if (wv != nullptr && wv->cargo_cap == 0 && !this->pending.is_passenger) {
+					AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "WAGON_SCRAP",
+						"coupled wagon has no capacity. cargo=" + std::to_string((int)wv->cargo_type));
+					Command<Commands::SellVehicle>::Do(flags, wvid, false, false, ClientID::Invalid);
+					continue;
+				}
+			}
 			tail = wvid;
 			wagons_bought++;
 		}
