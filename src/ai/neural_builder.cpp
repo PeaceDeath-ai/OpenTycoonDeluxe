@@ -88,7 +88,7 @@ static std::string g_pf_start_block;   ///< Why all neighbors were rejected when
 static const char *g_pf_rej_names[] = {
 	"invalid", "portal-axis", "180", "revx", "revy", "dblturn", "ignored",
 	"station", "industry", "existing-rail", "existing-bridge", "water-turn",
-	"bridge-after-turn", "water-hop", "civil", "slope", "bridge-cost"
+	"bridge-after-turn", "water-hop", "civil", "slope", "bridge-cost", "off-axis"
 };
 static constexpr int g_pf_rej_count = (int)std::size(g_pf_rej_names);
 static uint g_pf_rej_counts[32];
@@ -213,7 +213,8 @@ static bool FindDirectionalRailPath(
 	RailType rt,
 	const std::unordered_set<uint32_t> &ignored_tiles,
 	bool avoid_civil,
-	std::vector<TileIndex> &out_path)
+	std::vector<TileIndex> &out_path,
+	int max_off_axis = 0)
 {
 	out_path.clear();
 	g_pf_stuck = INVALID_TILE;
@@ -240,6 +241,21 @@ static bool FindDirectionalRailPath(
 		start_dir_dx = (ddx > 0) - (ddx < 0);
 		start_dir_dy = (ddy > 0) - (ddy < 0);
 	}
+
+	/* Corridor search in a BAND around the direct line between the portals.
+	 * The unrestricted search needs 600k nodes and seconds of CPU per attempt
+	 * and still ran out of budget; a band of a few dozen tiles finds the same
+	 * corridors in a fraction of the time, which is what makes building many
+	 * lines per game possible at all. */
+	const int goal_dx = (int)TileX(goal_tile) - (int)TileX(start_tile);
+	const int goal_dy = (int)TileY(goal_tile) - (int)TileY(start_tile);
+	const double goal_len = std::sqrt(static_cast<double>(goal_dx) * goal_dx + static_cast<double>(goal_dy) * goal_dy);
+	auto off_axis = [&](TileIndex t) -> double {
+		if (goal_len < 1.0) return 0.0;
+		const double rx = static_cast<double>((int)TileX(t) - (int)TileX(start_tile));
+		const double ry = static_cast<double>((int)TileY(t) - (int)TileY(start_tile));
+		return std::abs(rx * goal_dy - ry * goal_dx) / goal_len;
+	};
 
 	// AdmiralAI cost model
 	const int COST_TILE = 100;
@@ -336,6 +352,10 @@ static bool FindDirectionalRailPath(
 			int ny = cy + dys[i];
 			TileIndex next = TileXY(nx, ny);
 			if (!IsValidTile(next)) { rej("invalid"); continue; }
+
+			/* Band limit: stay near the direct line unless the search is
+			 * explicitly unrestricted. */
+			if (max_off_axis > 0 && off_axis(next) > (double)max_off_axis) { rej("off-axis"); continue; }
 
 			/* Hard rule on the first step: continue straight along the portal
 			 * axis. Without it the corridor could leave the platform sideways
@@ -1614,18 +1634,29 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	}
 
 	// Path 1: Outbound corridor (A exit row_out -> B entry row_out)
+	/* Search in a band around the direct line first: it is orders of magnitude
+	 * cheaper than a full map search. Widen the band and finally drop the
+	 * limit only if that fails. */
 	std::vector<TileIndex> outbound;
 	bool out_ok = FindDirectionalRailPath(
 		a_exit_portal, a_exit_cont,
 		b_entry_portal, b_entry_cont,
-		target_rt, ignored, true, outbound);
+		target_rt, ignored, true, outbound, 40);
+	if (!out_ok) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_WIDEN",
+			"Outbound not found in a 40 tile band; widening to 120.");
+		out_ok = FindDirectionalRailPath(
+			a_exit_portal, a_exit_cont,
+			b_entry_portal, b_entry_cont,
+			target_rt, ignored, true, outbound, 120);
+	}
 	if (!out_ok) {
 		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_RELAX",
 			"Clean outbound corridor not found; allowing town/road demolition.");
 		out_ok = FindDirectionalRailPath(
 			a_exit_portal, a_exit_cont,
 			b_entry_portal, b_entry_cont,
-			target_rt, ignored, false, outbound);
+			target_rt, ignored, false, outbound, 0);
 	}
 
 	if (!out_ok) {
@@ -1663,14 +1694,22 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	bool in_ok = FindDirectionalRailPath(
 		b_exit_portal, b_exit_cont,
 		a_entry_portal, a_entry_cont,
-		target_rt, ignored, true, inbound);
+		target_rt, ignored, true, inbound, 40);
+	if (!in_ok) {
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_WIDEN",
+			"Inbound not found in a 40 tile band; widening to 120.");
+		in_ok = FindDirectionalRailPath(
+			b_exit_portal, b_exit_cont,
+			a_entry_portal, a_entry_cont,
+			target_rt, ignored, true, inbound, 120);
+	}
 	if (!in_ok) {
 		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_RELAX",
 			"Clean inbound corridor not found; allowing town/road demolition.");
 		in_ok = FindDirectionalRailPath(
 			b_exit_portal, b_exit_cont,
 			a_entry_portal, a_entry_cont,
-			target_rt, ignored, false, inbound);
+			target_rt, ignored, false, inbound, 0);
 	}
 
 	if (!in_ok) {
