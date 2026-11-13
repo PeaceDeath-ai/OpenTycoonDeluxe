@@ -456,6 +456,7 @@ static bool FindDirectionalRailPath(
 						auto r = Command<Commands::BuildBridge>::Do(
 							CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()) | DoCommandFlag::QueryCost,
 							probe, cur.tile, TransportType::Rail, btype, rt, INVALID_ROADTYPE);
+						UpdateSignalsInBuffer();
 						if (r.Succeeded()) {
 							bridge_dest = probe;
 							step_cost = blen * (COST_TILE + COST_BRIDGE_PER_TILE);
@@ -1048,6 +1049,7 @@ static void BuildStationCrossovers(CompanyID company, TileIndex front_end, Axis 
 	UpdateSignalsInBuffer();
 	Command<Commands::LandscapeClear>::Do(DoCommandFlags{DoCommandFlag::Execute}, gap_dep);
 	Command<Commands::BuildRail>::Do(flags, gap_dep, rt, straight, true);
+	UpdateSignalsInBuffer();
 
 	/* P: two axis steps behind the platform (past the signal gap), arrival row.
 	 * Q: same axis position, shifted perpendicularly onto the departure row.
@@ -1081,7 +1083,9 @@ static void BuildStationCrossovers(CompanyID company, TileIndex front_end, Axis 
 	UpdateSignalsInBuffer();
 	Command<Commands::LandscapeClear>::Do(DoCommandFlags{DoCommandFlag::Execute}, P);
 	Command<Commands::BuildRail>::Do(flags, P, rt, straight, true);
+	UpdateSignalsInBuffer();
 	auto r1 = Command<Commands::BuildRail>::Do(flags, P, rt, cross_bit, true);
+	UpdateSignalsInBuffer();
 	if (!r1.Succeeded()) {
 		AIThoughtLog::GetInstance().LogStep(company.base(), "CROSS_FAIL",
 			"P build failed @" + std::to_string(P.base()) + " type=" + std::to_string((int)GetTileType(P)) +
@@ -1101,7 +1105,9 @@ static void BuildStationCrossovers(CompanyID company, TileIndex front_end, Axis 
 		UpdateSignalsInBuffer();
 		Command<Commands::LandscapeClear>::Do(DoCommandFlags{DoCommandFlag::Execute}, Q);
 		Command<Commands::BuildRail>::Do(flags, Q, rt, straight, true);
+		UpdateSignalsInBuffer();
 		auto r2 = Command<Commands::BuildRail>::Do(flags, Q, rt, merge_bit, true);
+		UpdateSignalsInBuffer();
 		if (!r2.Succeeded()) {
 			AIThoughtLog::GetInstance().LogStep(company.base(), "CROSS_FAIL",
 				"Q merge failed @" + std::to_string(Q.base()) + " type=" + std::to_string((int)GetTileType(Q)) +
@@ -1594,10 +1600,12 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	for (TileIndex t : {a_exit_gap, a_exit_cont, a_exit_portal, a_entry_gap, a_entry_cont, a_entry_portal}) {
 		UpdateSignalsInBuffer();
 		Command<Commands::BuildRail>::Do(flags_rail, t, target_rt, track_a, true);
+		UpdateSignalsInBuffer();
 	}
 	for (TileIndex t : {b_exit_gap, b_exit_cont, b_exit_portal, b_entry_gap, b_entry_cont, b_entry_portal}) {
 		UpdateSignalsInBuffer();
 		Command<Commands::BuildRail>::Do(flags_rail, t, target_rt, track_b, true);
+		UpdateSignalsInBuffer();
 	}
 	UpdateSignalsInBuffer();
 
@@ -1861,6 +1869,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			auto res = Command<Commands::BuildRailStation>::Do(
 				flags_st, s.site, target_rt, s.axis, tracks, len,
 				STAT_CLASS_DFLT, 0, StationID::Invalid(), true);
+			UpdateSignalsInBuffer();
 			last_strid = res.GetErrorMessage();
 			return res.Succeeded();
 		};
@@ -1954,6 +1963,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		auto lay = [&](TileIndex t, Track piece) {
 			UpdateSignalsInBuffer();
 			Command<Commands::BuildRail>::Do(flags_rail, t, target_rt, piece, true);
+			UpdateSignalsInBuffer();
 		};
 
 		TileIndex main_gap  = portal_tile(end, s.axis, dir,     main_row);
@@ -2307,6 +2317,7 @@ void NeuralBuilder::RollbackPendingBuild()
 			/* Best-effort: remove any rail bits we may have placed. */
 			for (int tr = 0; tr < 6; tr++) {
 				Command<Commands::RemoveRail>::Do(flags, t, static_cast<Track>(tr));
+				UpdateSignalsInBuffer();
 			}
 			UpdateSignalsInBuffer();
 		}
@@ -2336,6 +2347,7 @@ void NeuralBuilder::RollbackPendingBuild()
 		if (!existing) {
 			UpdateSignalsInBuffer();
 			Command<Commands::RemoveFromRailStation>::Do(flags, site, end, false);
+			UpdateSignalsInBuffer();
 			/* Remove any leftover station tiles the command missed. */
 			for (uint a = 0; a < len; a++) {
 				for (uint b = 0; b < trk; b++) {
@@ -2361,6 +2373,7 @@ void NeuralBuilder::RollbackPendingBuild()
 				UpdateSignalsInBuffer();
 				for (int trb = 0; trb < 6; trb++) {
 					Command<Commands::RemoveRail>::Do(flags, t, static_cast<Track>(trb));
+					UpdateSignalsInBuffer();
 				}
 				UpdateSignalsInBuffer();
 			}
@@ -2609,6 +2622,7 @@ bool NeuralBuilder::BuildOneTileStage()
 			 * the engine answers STR_ERROR_MUST_REMOVE_RAILROAD_TRACK
 			 * (0x105F) and the corridor is torn apart at the far bank. */
 			auto res = Command<Commands::BuildBridge>::Do(flags, next, cur, TransportType::Rail, btype, this->pending.rail_type, INVALID_ROADTYPE);
+			UpdateSignalsInBuffer();
 			if (!res.Succeeded()) {
 				/* Crooked shore: CmdBuildBridge accepts a ramp only when the tile is
 				 * flat or inclined exactly along the bridge axis. Level both ends
@@ -2616,6 +2630,7 @@ bool NeuralBuilder::BuildOneTileStage()
 				const bool ramp_ok = FlattenTileForRamp(cur) && FlattenTileForRamp(next);
 				if (ramp_ok) {
 					res = Command<Commands::BuildBridge>::Do(flags, next, cur, TransportType::Rail, btype, this->pending.rail_type, INVALID_ROADTYPE);
+					UpdateSignalsInBuffer();
 				}
 			}
 			if (!res.Succeeded()) {
@@ -2740,10 +2755,16 @@ bool NeuralBuilder::BuildOneTileStage()
 		 * leftover entry makes the next signal update assert (_globset). */
 		UpdateSignalsInBuffer();
 		auto res = Command<Commands::BuildRail>::Do(flags, cur, this->pending.rail_type, piece, true);
+		UpdateSignalsInBuffer();
+		/* The command itself fills the global signal buffer again. A train
+		 * that moves in the same tick calls UpdateSignalsOnSegment, which
+		 * asserts that the buffer is empty — so flush it right away. */
+		UpdateSignalsInBuffer();
 		if (!res.Succeeded()) {
 			/* A road tile with tram tracks needs a second clear pass. */
 			Command<Commands::LandscapeClear>::Do(DoCommandFlags{DoCommandFlag::Execute}, cur);
 			res = Command<Commands::BuildRail>::Do(flags, cur, this->pending.rail_type, piece, true);
+			UpdateSignalsInBuffer();
 			if (!res.Succeeded()) {
 				/* Never swallow failures: a silent gap here is a dead loop later.
 				 * Stop immediately instead of paying for the rest of a corridor
@@ -2867,10 +2888,12 @@ bool NeuralBuilder::BuildDepotStage()
 			auto test = Command<Commands::BuildRailDepot>::Do(
 				CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildRailDepot>()) | DoCommandFlag::QueryCost,
 				adj, this->pending.rail_type, entrance);
+			UpdateSignalsInBuffer();
 			if (!test.Succeeded()) continue;
 
 			UpdateSignalsInBuffer();
 			auto res = Command<Commands::BuildRailDepot>::Do(flags, adj, this->pending.rail_type, entrance);
+			UpdateSignalsInBuffer();
 			if (!res.Succeeded()) continue;
 
 			/* AdmiralAI: hook the shed to the line through the tile in front of
@@ -2985,6 +3008,7 @@ bool NeuralBuilder::BuildDepotStage()
 
 			UpdateSignalsInBuffer();
 			const bool laid = Command<Commands::BuildRail>::Do(flags, track_tile, this->pending.rail_type, corner, true).Succeeded();
+			UpdateSignalsInBuffer();
 			if (!laid) {
 				UpdateSignalsInBuffer();
 				Command<Commands::LandscapeClear>::Do(flags, adj);
@@ -3119,6 +3143,7 @@ bool NeuralBuilder::BuildSignalsStage()
 			auto res = Command<Commands::BuildSignal>::Do(
 				flags, t, TrackdirToTrack(td), SignalType::Path, SignalVariant::Electric,
 				false, false, false, SignalType::Block, SignalType::Block, cycles, 0);
+			UpdateSignalsInBuffer();
 			if (!res.Succeeded()) {
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SIGNAL_FAIL",
 					std::string(leg) + " @" + std::to_string(t.base()) + " strid=" + std::to_string(res.GetErrorMessage().base()));
@@ -3135,6 +3160,7 @@ bool NeuralBuilder::BuildSignalsStage()
 				auto flip = Command<Commands::BuildSignal>::Do(
 					flags, t, TrackdirToTrack(td), SignalType::Path, SignalVariant::Electric,
 					false, false, false, SignalType::Block, SignalType::Block, cycles ^ 1, 0);
+				UpdateSignalsInBuffer();
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SIGNAL_SIDE",
 					std::string(leg) + " @" + std::to_string(t.base()) + " td=" + tile_dir_name() +
 					" flip_ok=" + std::to_string(flip.Succeeded() && HasSignalOnTrackdir(t, td) ? 1 : 0));
