@@ -3154,6 +3154,23 @@ bool NeuralBuilder::BuildFleetStage()
 				if (cand_vid == VehicleID::Invalid()) continue;
 				Vehicle *cv = Vehicle::GetIfValid(cand_vid);
 				if (cv == nullptr) continue;
+				/* The wagon may not carry the wanted cargo yet: refit it
+				 * explicitly. CmdBuildVehicle silently keeps the default
+				 * cargo when the wagon cannot take the requested one. */
+				if (!this->pending.is_passenger && freight_cargo != INVALID_CARGO &&
+						cv->cargo_type != freight_cargo) {
+					auto [rcost, rmoney, rsubtype, rcap] = Command<Commands::RefitVehicle>::Do(
+						flags, cand_vid, freight_cargo, 0, false, true, 1);
+					cv = Vehicle::GetIfValid(cand_vid);
+					AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "WAGON_REFIT",
+						"veh=" + std::to_string(cand_vid.base()) +
+						" want=" + std::to_string((int)freight_cargo) +
+						" ok=" + std::to_string(rcost.Succeeded() ? 1 : 0) +
+						" strid=" + std::to_string(rcost.GetErrorMessage().base()) +
+						" cargo_now=" + std::to_string((cv != nullptr) ? (int)cv->cargo_type : -1) +
+						" cap_now=" + std::to_string((cv != nullptr) ? (int)cv->cargo_cap : -1));
+				}
+				if (cv == nullptr) continue;
 				if (cv->cargo_cap == 0 && !this->pending.is_passenger) {
 					/* This wagon cannot haul the cargo: scrap it and try
 					 * the next candidate. */
