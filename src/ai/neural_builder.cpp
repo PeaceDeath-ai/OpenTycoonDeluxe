@@ -269,7 +269,11 @@ static bool FindDirectionalRailPath(
 	 * nodes per attempt and found nothing, stalling the game loop. */
 	const int map_scale = std::max<int>(1, (int)std::max<uint>(Map::SizeX(), Map::SizeY()) / 256);
 	const int mdist = (int)DistanceManhattan(start_tile, goal_tile);
-	int budget = std::min(std::max(60000 * map_scale, mdist * 2000), 400000);
+	/* The turn rules (no 180, no double curve) make the plain Manhattan
+	 * heuristic optimistic, so the search needs a lot more nodes than a naive
+	 * estimate: 240k nodes were not enough on a 1024x1024 map and the plan
+	 * failed with "Outbound not found" although a corridor existed. */
+	int budget = std::min(std::max(150000 * map_scale, mdist * 6000), 1200000);
 
 	static const int dxs[4] = { 1, -1, 0, 0 };
 	static const int dys[4] = { 0, 0, 1, -1 };
