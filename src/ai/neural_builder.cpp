@@ -3051,6 +3051,11 @@ bool NeuralBuilder::BuildFleetStage()
 	EngineID loco = EngineID::Invalid();
 	EngineID wagon = EngineID::Invalid();
 	EngineID fallback_wagon = EngineID::Invalid();
+	/* Candidate list: the first matching wagon is not always the one that can
+	 * actually carry the cargo (the engine ignores the cargo asked for at
+	 * build time when the wagon does not haul it). Keep several and try them
+	 * one after another until the wagon has real capacity. */
+	std::vector<EngineID> wagon_candidates;
 	for (const Engine *e : Engine::IterateType(VehicleType::Train)) {
 		if (!IsEngineBuildable(e->index, VehicleType::Train, this->pending.company)) continue;
 		const auto &rvi = e->VehInfo<RailVehicleInfo>();
@@ -3079,6 +3084,7 @@ bool NeuralBuilder::BuildFleetStage()
 		 * which then waited forever for cargo the origin never produces. */
 		if (hauls_wanted) {
 			if (wagon == EngineID::Invalid()) wagon = e->index;
+			if (wagon_candidates.size() < 8) wagon_candidates.push_back(e->index);
 		} else if (freight_cargo == INVALID_CARGO && e->CanCarryCargo() &&
 				fallback_wagon == EngineID::Invalid()) {
 			fallback_wagon = e->index;
@@ -3087,6 +3093,7 @@ bool NeuralBuilder::BuildFleetStage()
 	/* Never launch a bare locomotive: an exact cargo match is preferred,
 	 * but any compatible cargo wagon beats an empty train. */
 	if (wagon == EngineID::Invalid()) wagon = fallback_wagon;
+	if (wagon_candidates.empty() && wagon != EngineID::Invalid()) wagon_candidates.push_back(wagon);
 
 	if (loco == EngineID::Invalid() || wagon == EngineID::Invalid()) {
 		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "FLEET_FAIL",
@@ -3131,17 +3138,38 @@ bool NeuralBuilder::BuildFleetStage()
 		want_wagons = std::min(want_wagons, max_units - 1);
 	}
 	int wagons_bought = 0;
-	if (wagon != EngineID::Invalid()) {
-		/* CmdBuildRailWagon only chains a new wagon onto other free wagons of
-		 * the very same engine type вЂ” it never couples to the locomotive.
-		 * Couple explicitly with MoveRailVehicle, appending behind the tail. */
+	if (!wagon_candidates.empty()) {
+		/* CmdBuildVehicle ignores the cargo asked for when the wagon cannot
+		 * haul it: the wagon keeps its default cargo with zero capacity.
+		 * Try the candidates one after another and keep the first one that
+		 * comes with real capacity. */
 		VehicleID tail = vid;
+		size_t cand = 0;
 		for (int w = 0; w < want_wagons; w++) {
-			auto [c2, wvid, c3, m3, cg3] = Command<Commands::BuildVehicle>::Do(
-				flags, this->pending.depot, wagon, false, freight_cargo, ClientID::Invalid);
+			VehicleID wvid = VehicleID::Invalid();
+			for (size_t k = 0; k < wagon_candidates.size() && wvid == VehicleID::Invalid(); k++) {
+				const EngineID eng = wagon_candidates[(cand + k) % wagon_candidates.size()];
+				auto [c2, cand_vid, m2, cg2, cc2] = Command<Commands::BuildVehicle>::Do(
+					flags, this->pending.depot, eng, false, freight_cargo, ClientID::Invalid);
+				if (cand_vid == VehicleID::Invalid()) continue;
+				Vehicle *cv = Vehicle::GetIfValid(cand_vid);
+				if (cv == nullptr) continue;
+				if (cv->cargo_cap == 0 && !this->pending.is_passenger) {
+					/* This wagon cannot haul the cargo: scrap it and try
+					 * the next candidate. */
+					AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "WAGON_SCRAP",
+						"engine=" + std::to_string(eng.base()) +
+						" cargo=" + std::to_string((int)cv->cargo_type) +
+						" cap=0 (cannot haul " + std::to_string((int)freight_cargo) + ")");
+					Command<Commands::SellVehicle>::Do(flags, cand_vid, false, false, ClientID::Invalid);
+					continue;
+				}
+				wvid = cand_vid;
+				cand = (cand + k + 1) % wagon_candidates.size();
+			}
 			if (wvid == VehicleID::Invalid()) {
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "WAGON_FAIL",
-					"BuildVehicle wagon failed. strid=" + std::to_string(c2.GetErrorMessage().base()));
+					"no wagon with capacity for cargo " + std::to_string((int)freight_cargo));
 				continue;
 			}
 			auto mv = Command<Commands::MoveRailVehicle>::Do(flags, wvid, tail, true);
