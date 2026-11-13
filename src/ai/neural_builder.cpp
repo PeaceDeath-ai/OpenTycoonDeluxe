@@ -3155,6 +3155,23 @@ bool NeuralBuilder::BuildFleetStage()
 		}
 	}
 
+	/* The engine ignores the cargo asked for at build time when the wagon
+	 * cannot carry it: the wagon keeps its default cargo with zero capacity
+	 * and the train stands at the platform for ever ("cap=0" in CONSIST_OK).
+	 * Refit the consist explicitly to the cargo the line is built for. */
+	if (!this->pending.is_passenger && freight_cargo != INVALID_CARGO) {
+		Vehicle *v = Vehicle::GetIfValid(vid);
+		if (v != nullptr && v->cargo_cap == 0) {
+			auto [rfcost, rfmoney, rfsubtype, rfcap] = Command<Commands::RefitVehicle>::Do(flags, vid, freight_cargo, 0, false, false, 0);
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "REFIT",
+				"veh=" + std::to_string(vid.base()) +
+				" cargo=" + std::to_string((int)freight_cargo) +
+				" ok=" + std::to_string(rfcost.Succeeded() ? 1 : 0) +
+				" strid=" + std::to_string(rfcost.GetErrorMessage().base()) +
+				" cap_now=" + std::to_string((int)(v->cargo_cap)));
+		}
+	}
+
 	/* A consist that cannot carry anything stands at the platform for ever.
 	 * Catch it here instead of watching an idle train in the log. */
 	{
