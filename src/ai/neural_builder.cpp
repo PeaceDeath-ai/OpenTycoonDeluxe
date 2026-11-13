@@ -2306,7 +2306,20 @@ bool NeuralBuilder::BuildOneTileStage()
 					for (size_t k = 0; k + 1 < vec->size(); k++) {
 						TileIndex x = (*vec)[k];
 						TileIndex y = (*vec)[k + 1];
-						if (DistanceManhattan(x, y) != 1) continue;
+						if (DistanceManhattan(x, y) != 1) {
+						/* A gap in the path vector: only a bridge span may
+						 * explain it. Anything else is a hole in the ring —
+						 * the train drives into it and reverses forever. */
+						const TileIndex far = GetOtherTunnelBridgeEnd(x);
+						if (far != y) {
+							seam_count++;
+							if (seams.size() < 400) {
+								seams += std::to_string(x.base()) + "(" + std::to_string((int)TileX(x)) + "," + std::to_string((int)TileY(x)) + ")"
+									+ " -> " + std::to_string(y.base()) + "(" + std::to_string((int)TileX(y)) + "," + std::to_string((int)TileY(y)) + ") GAP ";
+							}
+						}
+						continue;
+					}
 						/* A bridge/tunnel ramp has no plain rail bits by design. */
 						if (GetTileType(x) == TileType::TunnelBridge || GetTileType(y) == TileType::TunnelBridge) continue;
 						if (TilesRailLinked(x, y)) continue;
@@ -2479,6 +2492,13 @@ bool NeuralBuilder::BuildOneTileStage()
 					" span=" + std::to_string(span) + " type=" + std::to_string(btype) +
 					" strid=" + std::to_string(res.GetErrorMessage().base()) +
 					" | map:\n" + DumpTrackArea(cur, 6));
+				/* A missing span tears the ring in half. Carrying on would lay
+				 * a corridor with a hole in it and the train would drive into
+				 * that hole and reverse forever. Tear the whole attempt down
+				 * right here. */
+				this->RollbackPendingBuild();
+				this->pending.active = false;
+				return true;
 			} else {
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE",
 					std::to_string(cur.base()) + " -> " + std::to_string(next.base()) +
