@@ -806,7 +806,8 @@ static uint CountIndustriesInCatchment(TileIndex site, Axis ax, uint tracks, uin
 static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis preferred_axis, uint tracks, uint length)
 {
 	StationSiteResult best;
-	const int search_radius = 12;
+	/* A perfectly level plot is rare, so search far enough. */
+	const int search_radius = 20;
 	uint best_hub = 0;
 	uint best_houses = UINT_MAX;
 	int best_r = INT_MAX;
@@ -869,6 +870,11 @@ static StationSiteResult FindStationSiteNearIndustry(TileIndex ind_tile, Axis pr
 							/* A depot cannot be bulldozed either
 							 * (STR_ERROR_BUILDING_MUST_BE_DEMOLISHED). */
 							if (IsRailDepotTile(t)) { ok = false; blocked_bad = true; break; }
+							/* The engine refuses a station on a steep slope
+							 * (STR_ERROR_FLAT_LAND_REQUIRED), so the plot has
+							 * to be perfectly level — a plateau of one level
+							 * is not enough. */
+							if (!IsTileFlat(t)) { ok = false; flat_bad = true; break; }
 							/* The tile the station must serve (industry tile or
 							 * town centre) must survive: bulldozing it destroys
 							 * the industry or the town itself. */
