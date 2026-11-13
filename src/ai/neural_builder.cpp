@@ -1448,16 +1448,23 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		}
 	}
 
-	auto find_site = [&](TileIndex tile) {
+	/* Plots that turned out to be unusable (a house that may not be
+	 * demolished, a slope the station command refuses) are remembered so the
+	 * next attempt looks for a different plot instead of failing the whole
+	 * line again and again. */
+	std::set<uint32_t> rejected_sites;
+	auto find_site = [&](TileIndex tile, bool exclude_rejected) {
 		auto try_build = [&](TileIndex t) {
 			StationSiteResult r;
 			for (uint tracks : {2u, 1u}) {
 				for (uint len = want_len; len >= 3; len--) {
 					r = FindStationSiteNearIndustry(t, pref_axis, tracks, len);
-					if (r.success) return r;
+					if (!r.success) continue;
+					if (exclude_rejected && rejected_sites.count(r.site.base()) != 0) continue;
+					return r;
 				}
 			}
-			return r;
+			return StationSiteResult{};
 		};
 		StationSiteResult s = FindExistingRailStation(decision.company, tile, 16);
 		if (s.success) return s;
@@ -1468,8 +1475,8 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		if (s.success) return s;
 		return StationSiteResult{};
 	};
-	StationSiteResult site_a = find_site(tile_a);
-	StationSiteResult site_b = find_site(tile_b);
+	StationSiteResult site_a = find_site(tile_a, false);
+	StationSiteResult site_b = find_site(tile_b, false);
 	const uint want_tracks = std::max(site_a.tracks, site_b.tracks);
 
 	if (!site_a.success || !site_b.success) {
@@ -1477,7 +1484,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		 * again so the numbers describe the side that actually failed. */
 		const bool a_failed = !site_a.success;
 		if (a_failed) {
-			find_site(tile_a);
+			find_site(tile_a, false);
 		}
 		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "REJECT",
 			"No station site found. a_ok=" + std::to_string(site_a.success ? 1 : 0) +
@@ -1510,8 +1517,8 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		return false;
 	}
 
-	const uint a_len = site_a.plat_len;
-	const uint b_len = site_b.plat_len;
+	uint a_len = site_a.plat_len;
+	uint b_len = site_b.plat_len;
 
 	/* Stations are created only after the corridor is proven to exist (PLAN_OK
 	 * branch below). Building them first burned three stations worth of cash on
@@ -1879,8 +1886,29 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		}
 		return true;
 	};
-	bool station_a_ok = build_station(site_a, a_len, track_a);
-	bool station_b_ok = build_station(site_b, b_len, track_b);
+	/* Build the stations. A plot may turn out to be unusable (a house that
+	 * may not be demolished, a slope the station command refuses) — then look
+	 * for another plot instead of failing the whole line. */
+	bool station_a_ok = false, station_b_ok = false;
+	for (int attempt = 0; attempt < 3; attempt++) {
+		if (attempt > 0) {
+			site_a = find_site(tile_a, true);
+			site_b = find_site(tile_b, true);
+			if (!site_a.success || !site_b.success) break;
+			a_len = site_a.plat_len;
+			b_len = site_b.plat_len;
+		}
+		station_a_ok = build_station(site_a, a_len, track_a);
+		station_b_ok = build_station(site_b, b_len, track_b);
+		if (station_a_ok && station_b_ok) break;
+		if (!station_a_ok) rejected_sites.insert(site_a.site.base());
+		if (!station_b_ok) rejected_sites.insert(site_b.site.base());
+		AIThoughtLog::GetInstance().LogStep(decision.company.base(), "STATION_RETRY",
+			"attempt " + std::to_string(attempt + 1) +
+			" a_ok=" + std::to_string(station_a_ok ? 1 : 0) +
+			" b_ok=" + std::to_string(station_b_ok ? 1 : 0) +
+			" rejected=" + std::to_string(rejected_sites.size()));
+	}
 
 	if (!station_a_ok || !station_b_ok) {
 		/* Best-effort cleanup: remove any station tiles that may have been
