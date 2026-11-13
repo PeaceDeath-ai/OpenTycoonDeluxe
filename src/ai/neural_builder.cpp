@@ -289,7 +289,7 @@ static bool FindDirectionalRailPath(
 	 * heuristic optimistic, so the search needs a lot more nodes than a naive
 	 * estimate: 240k nodes were not enough on a 1024x1024 map and the plan
 	 * failed with "Outbound not found" although a corridor existed. */
-	int budget = std::min(std::max(150000 * map_scale, mdist * 6000), 1200000);
+	int budget = std::min(std::max(80000 * map_scale, mdist * 3000), 400000);
 
 	static const int dxs[4] = { 1, -1, 0, 0 };
 	static const int dys[4] = { 0, 0, 1, -1 };
@@ -434,6 +434,20 @@ static bool FindDirectionalRailPath(
 					 * on it produced "bridge over a bridge" and a dead corridor. */
 					if (ptt != TileType::Water && ptt != TileType::Industry &&
 							ptt != TileType::Station && ptt != TileType::TunnelBridge) {
+						/* The span must not cross a bridge that is already there:
+						 * the engine answers STR_ERROR_MUST_DEMOLISH_BRIDGE_FIRST
+						 * and the whole line dies on it. Look ahead along the
+						 * span and refuse it here. */
+						bool span_has_bridge = false;
+						for (int k = 1; k < blen; k++) {
+							const TileIndex mid = TileXY(cx + dxs[i] * k, cy + dys[i] * k);
+							if (!IsValidTile(mid)) continue;
+							if (GetTileType(mid) == TileType::TunnelBridge || IsBridgeAbove(mid)) {
+								span_has_bridge = true;
+								break;
+							}
+						}
+						if (span_has_bridge) continue;
 						/* QueryCost only checks the global max length, so a bridge
 						 * type that cannot span this gap still "passes" here. Pick a
 						 * type that really fits first, then validate the terrain. */
@@ -2544,7 +2558,7 @@ bool NeuralBuilder::BuildOneTileStage()
 				for (int k = 1; k < (int)span + 1; k++) {
 					const TileIndex pt = TileXY((int)TileX(cur) + k * sx, (int)TileY(cur) + k * sy);
 					if (!IsValidTile(pt)) continue;
-					if (GetTileType(pt) == TileType::TunnelBridge) { span_blocked = true; break; }
+					if (GetTileType(pt) == TileType::TunnelBridge || IsBridgeAbove(pt)) { span_blocked = true; break; }
 				}
 			}
 			if (span_blocked) {
