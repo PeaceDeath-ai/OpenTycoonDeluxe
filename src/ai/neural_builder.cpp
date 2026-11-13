@@ -2953,17 +2953,31 @@ bool NeuralBuilder::BuildFleetStage()
 	// Orders: start with the station the train is heading to when leaving the depot.
 	// Depot sits on the inbound (B->A) leg -> leave depot towards A: A (full load), then B (unload).
 	// Reversing orders makes YAPF see the first target behind the locomotive and back up immediately.
-	Order order_first{}, order_second{};
+	/* The order list must be CYCLIC. With only two orders the list ran out
+	 * after the unload at B: ProcessOrders then fell back to "nothing" and
+	 * the engine reversed on the spot ("order_check_reverse_train") or
+	 * simply stood there. Four orders make the shuttle A->B->A->B forever.
+	 * Every order is a GOTO_STATION, so the engine never has a reason to
+	 * reverse at all. */
+	Order order_first{}, order_second{}, order_third{}, order_fourth{};
 	if (this->pending.depot_on_outbound) {
 		order_first.MakeGoToStation(st_b->index);
 		order_first.SetUnloadType(OrderUnloadType::Unload);
 		order_second.MakeGoToStation(st_a->index);
 		order_second.SetLoadType(OrderLoadType::FullLoad);
+		order_third.MakeGoToStation(st_b->index);
+		order_third.SetUnloadType(OrderUnloadType::Unload);
+		order_fourth.MakeGoToStation(st_a->index);
+		order_fourth.SetLoadType(OrderLoadType::FullLoad);
 	} else {
 		order_first.MakeGoToStation(st_a->index);
 		order_first.SetLoadType(OrderLoadType::FullLoad);
 		order_second.MakeGoToStation(st_b->index);
 		order_second.SetUnloadType(OrderUnloadType::Unload);
+		order_third.MakeGoToStation(st_a->index);
+		order_third.SetLoadType(OrderLoadType::FullLoad);
+		order_fourth.MakeGoToStation(st_b->index);
+		order_fourth.SetUnloadType(OrderUnloadType::Unload);
 	}
 	/* "Full load" without a cargo means FULL LOAD ANY: a coal train parked at a
 	 * station whose catchment also holds a farm waits for livestock forever.
@@ -2978,26 +2992,31 @@ bool NeuralBuilder::BuildFleetStage()
 		refit_cargo = freight_cargo;
 	}
 
-	auto ins = Command<Commands::InsertOrder>::Do(flags, vid, 0, order_first);
-	if (!ins.Succeeded()) {
-		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ORDER_FAIL",
-			"InsertOrder(0) failed. strid=" + std::to_string(ins.GetErrorMessage().base()));
-	}
-	auto ins2 = Command<Commands::InsertOrder>::Do(flags, vid, 1, order_second);
-	if (!ins2.Succeeded()) {
-		AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ORDER_FAIL",
-			"InsertOrder(1) failed. strid=" + std::to_string(ins2.GetErrorMessage().base()));
+	/* Insert the cyclic chain: A, B, A, B. */
+	const Order orders[4] = {order_first, order_second, order_third, order_fourth};
+	for (int i = 0; i < 4; i++) {
+		auto ins = Command<Commands::InsertOrder>::Do(flags, vid, i, orders[i]);
+		if (!ins.Succeeded()) {
+			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ORDER_FAIL",
+				"InsertOrder(" + std::to_string(i) + ") failed. strid=" + std::to_string(ins.GetErrorMessage().base()));
+		}
 	}
 
-	/* Pin the cargo on the loading order (index 0 = first, 1 = second). */
+	/* Pin the cargo on the loading orders (0 and 2 for a depot on the
+	 * inbound leg, 1 and 3 for a depot on the outbound leg). */
 	if (refit_cargo != CARGO_NO_REFIT) {
-		const VehicleOrderID load_index = this->pending.depot_on_outbound ? 1 : 0;
-		auto rf = Command<Commands::OrderRefit>::Do(flags, vid, load_index, refit_cargo);
-		if (!rf.Succeeded()) {
-			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ORDER_FAIL",
-				"OrderRefit failed. cargo=" + std::to_string((int)refit_cargo) +
-				" idx=" + std::to_string((int)load_index) +
-				" strid=" + std::to_string(rf.GetErrorMessage().base()));
+		const VehicleOrderID load_indices[2] = {
+			static_cast<VehicleOrderID>(this->pending.depot_on_outbound ? 1 : 0),
+			static_cast<VehicleOrderID>(this->pending.depot_on_outbound ? 3 : 2)
+		};
+		for (VehicleOrderID load_index : load_indices) {
+			auto rf = Command<Commands::OrderRefit>::Do(flags, vid, load_index, refit_cargo);
+			if (!rf.Succeeded()) {
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ORDER_FAIL",
+					"OrderRefit failed. cargo=" + std::to_string((int)refit_cargo) +
+					" idx=" + std::to_string((int)load_index) +
+					" strid=" + std::to_string(rf.GetErrorMessage().base()));
+			}
 		}
 	}
 
@@ -3012,7 +3031,7 @@ bool NeuralBuilder::BuildFleetStage()
 			" A=" + std::to_string(st_a->index.base()) +
 			" B=" + std::to_string(st_b->index.base()) +
 			" depot_on_outbound=" + std::to_string(this->pending.depot_on_outbound ? 1 : 0));
-		if (num_orders < 2) {
+		if (num_orders < 4) {
 			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "FLEET_FAIL",
 				"Order chain incomplete (" + std::to_string(num_orders) + " orders); aborting launch.");
 			this->pending.active = false;
