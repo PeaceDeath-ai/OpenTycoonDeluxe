@@ -601,6 +601,55 @@ static uint g_station_rej_ind = 0, g_station_rej_water = 0, g_station_rej_statio
 static uint g_station_rej_considered = 0;
 
 /**
+ * Compact ASCII dump of the track layout around a tile.
+ *
+ * The junction geometry of a depot is impossible to judge from numbers
+ * alone ("to_next=3"). This prints what is actually on the map: the rail
+ * pieces per tile, the depot, the station and the surrounding terrain.
+ * @param centre Tile to centre the dump on.
+ * @param radius Radius in tiles.
+ */
+static std::string DumpTrackArea(TileIndex centre, int radius)
+{
+	auto ch = [](TileIndex t) -> char {
+		switch (GetTileType(t)) {
+			case TileType::Clear: return '.';
+			case TileType::Water: return '~';
+			case TileType::Road: return '=';
+			case TileType::House: return 'h';
+			case TileType::Industry: return 'I';
+			case TileType::Trees: return 't';
+			case TileType::TunnelBridge: return 'B';
+			case TileType::Station: return 'S';
+			default: break;
+		}
+		if (IsRailDepotTile(t)) return 'D';
+		if (!IsPlainRailTile(t)) return '?';
+		const TrackBits bits = GetTrackBits(t);
+		if (bits == TrackBits{Track::X}) return '-';
+		if (bits == TrackBits{Track::Y}) return '|';
+		if (bits == TrackBits{Track::Upper}) return '/';
+		if (bits == TrackBits{Track::Lower}) return '\\';
+		if (bits == TrackBits{Track::Left}) return '\\';
+		if (bits == TrackBits{Track::Right}) return '/';
+		if (bits == TrackBits{Track::X, Track::Y}) return '+';
+		return '*'; /* junction */
+	};
+	std::string out;
+	const int cx = (int)TileX(centre), cy = (int)TileY(centre);
+	for (int dy = -radius; dy <= radius; dy++) {
+		for (int dx = -radius; dx <= radius; dx++) {
+			const int px = cx + dx, py = cy + dy;
+			if (px < 0 || py < 0) { out += ' '; continue; }
+			const TileIndex t = TileXY((uint)px, (uint)py);
+			out += IsValidTile(t) ? ch(t) : ' ';
+		}
+		out += '\n';
+	}
+	return out;
+}
+
+/**
  * Cargo label of a vehicle, resolved to the active label.
  *
  * A passenger coach carries NO cargo capacity (passengers travel by a separate
@@ -2343,28 +2392,44 @@ bool NeuralBuilder::BuildOneTileStage()
 			clear_ramp_rail(cur);
 			clear_ramp_rail(next);
 
-			auto res = Command<Commands::BuildBridge>::Do(flags, next, cur, TransportType::Rail, btype, this->pending.rail_type, INVALID_ROADTYPE);
-			if (!res.Succeeded()) {
-				/* Crooked shore: CmdBuildBridge accepts a ramp only when the tile is
-				 * flat or inclined exactly along the bridge axis. Level both ends
-				 * and retry once, exactly what a human player does by hand. */
-				const bool ramp_ok = FlattenTileForRamp(cur) && FlattenTileForRamp(next);
-				if (ramp_ok) {
-					res = Command<Commands::BuildBridge>::Do(flags, next, cur, TransportType::Rail, btype, this->pending.rail_type, INVALID_ROADTYPE);
+			/* The bridge deck belongs on the WATER tiles between the two banks.
+			 * CmdBuildBridge(tile, front) wants the water tile as 'tile' and
+			 * the bank as 'front'. Passing the far bank as 'tile' made the
+			 * engine answer STR_ERROR_MUST_REMOVE_RAILROAD_TRACK, the span
+			 * was never built and the corridor tore apart at the far bank
+			 * (the CROSS_GUARD right behind it). */
+			const int stepx = ((int)TileX(next) > (int)TileX(cur)) - ((int)TileX(next) < (int)TileX(cur));
+			const int stepy = ((int)TileY(next) > (int)TileY(cur)) - ((int)TileY(next) < (int)TileY(cur));
+			TileIndex prev_ramp = cur;
+			bool bridge_ok = true;
+			StringID bridge_err = INVALID_STRING_ID;
+			for (int k = 1; k <= (int)span && bridge_ok; k++) {
+				const TileIndex wt = TileXY((int)TileX(cur) + stepx * k, (int)TileY(cur) + stepy * k);
+				if (!IsValidTile(wt)) { bridge_ok = false; break; }
+				if (GetTileType(wt) != TileType::Water) continue;
+				clear_ramp_rail(prev_ramp);
+				auto r = Command<Commands::BuildBridge>::Do(flags, wt, prev_ramp, TransportType::Rail, btype, this->pending.rail_type, INVALID_ROADTYPE);
+				if (!r.Succeeded()) {
+					bridge_ok = false;
+					bridge_err = r.GetErrorMessage();
+					break;
 				}
+				prev_ramp = wt;
 			}
-			if (!res.Succeeded()) {
+			if (!bridge_ok) {
 				this->pending.build_failed = true;
 				this->pending.build_fail_reason = "bridge_build";
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE_FAIL",
 					"@" + std::to_string(cur.base()) + " -> " + std::to_string(next.base()) +
 					" span=" + std::to_string(span) + " type=" + std::to_string(btype) +
-					" strid=" + std::to_string(res.GetErrorMessage().base()));
+					" strid=" + std::to_string(bridge_err.base()) +
+					" | map:\n" + DumpTrackArea(cur, 6));
 			} else {
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE",
 					std::to_string(cur.base()) + " -> " + std::to_string(next.base()) +
 					" span=" + std::to_string(span) + " type=" + std::to_string(btype) +
-					" endtypes=" + std::to_string((int)GetTileType(cur)) + "/" + std::to_string((int)GetTileType(next)));
+					" endtypes=" + std::to_string((int)GetTileType(cur)) + "/" + std::to_string((int)GetTileType(next)) +
+					" | map:\n" + DumpTrackArea(cur, 6));
 			}
 		}
 		this->pending.path_index++;
@@ -2425,7 +2490,7 @@ bool NeuralBuilder::BuildOneTileStage()
 				" piece=" + std::to_string((int)piece) + "(straight)" +
 				" existing_bits=" + std::to_string((int)existing.base()) + "[" + bits_s + "]" +
 				" type=" + std::to_string((int)tt) +
-				" refused: would form + crossing (diamond)");
+				" refused: would form + crossing (diamond) | map:\n" + DumpTrackArea(cur, 8));
 			StrategicPlanner::GetInstance().RecordFailedRoute(this->pending.origin_id, this->pending.dest_id, "cross_guard: would form + crossing");
 			{
 				const bool pax = this->pending.is_passenger;
@@ -2659,15 +2724,34 @@ bool NeuralBuilder::BuildDepotStage()
 					break;
 				}
 			}
-			if (corner == Track::Invalid) {
+			/* The corner plus the corridor straight must form ONE unambiguous
+			 * path: the train enters from the shed and must leave towards the
+			 * loading station. If the straight rail already leads to the shed
+			 * side, the junction offers the train a second way out and it
+			 * drives past the shed into the dead end of the ring — the
+			 * endless "line_end_no_track" next to the depot.
+			 * The straight rail must therefore lead to to_next and NOT to
+			 * to_depot. */
+			const TrackBits straight_bits = TileRailBits(track_tile);
+			const bool straight_to_next = TileExitsTowards(straight_bits, to_next);
+			const bool straight_to_depot = TileExitsTowards(straight_bits, to_depot);
+			if (corner == Track::Invalid || !straight_to_next || straight_to_depot) {
 				UpdateSignalsInBuffer();
 				Command<Commands::LandscapeClear>::Do(flags, adj);
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "DEPOT_BRANCH_FAIL",
 					"no usable throat @" + std::to_string(track_tile.base()) +
+					"(" + std::to_string((int)TileX(track_tile)) + "," + std::to_string((int)TileY(track_tile)) + ")" +
 					" depot=" + std::to_string(adj.base()) +
+					"(" + std::to_string((int)TileX(adj)) + "," + std::to_string((int)TileY(adj)) + ")" +
+					" p=" + std::to_string(p_tile.base()) +
+					" n=" + std::to_string(n_tile.base()) +
 					" to_depot=" + std::to_string((int)to_depot) +
 					" to_next=" + std::to_string((int)to_next) +
-					" to_prev=" + std::to_string((int)to_prev) + ", plot skipped");
+					" to_prev=" + std::to_string((int)to_prev) +
+					" corner=" + std::to_string((int)corner) +
+					" straight_to_next=" + std::to_string(straight_to_next ? 1 : 0) +
+					" straight_to_depot=" + std::to_string(straight_to_depot ? 1 : 0) +
+					" bits=" + std::to_string((int)straight_bits.base()) + ", plot skipped");
 				continue;
 			}
 
@@ -2680,6 +2764,28 @@ bool NeuralBuilder::BuildDepotStage()
 					"throat build failed @" + std::to_string(track_tile.base()) +
 					" corner=" + std::to_string((int)corner) + ", plot skipped");
 				continue;
+			}
+
+			/* Full geometry of the shed junction: everything needed to read the
+			 * map and understand why the train does (or does not) leave. */
+			{
+				const TrackBits after = TileRailBits(track_tile);
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "DEPOT_GEOM",
+					"track=@" + std::to_string(track_tile.base()) +
+					"(" + std::to_string((int)TileX(track_tile)) + "," + std::to_string((int)TileY(track_tile)) + ")" +
+					" shed=@" + std::to_string(adj.base()) +
+					"(" + std::to_string((int)TileX(adj)) + "," + std::to_string((int)TileY(adj)) + ")" +
+					" p=@" + std::to_string(p_tile.base()) +
+					" n=@" + std::to_string(n_tile.base()) +
+					" to_depot=" + std::to_string((int)to_depot) +
+					" to_next=" + std::to_string((int)to_next) +
+					" to_prev=" + std::to_string((int)to_prev) +
+					" corner=" + std::to_string((int)corner) +
+					" entrance=" + std::to_string((int)entrance) +
+					" bits_after=" + std::to_string((int)after.base()) +
+					" out_next=" + std::to_string(TileExitsTowards(after, to_next) ? 1 : 0) +
+					" out_depot=" + std::to_string(TileExitsTowards(after, to_depot) ? 1 : 0) +
+					" | track dump:\n" + DumpTrackArea(track_tile, 8));
 			}
 
 			candidate_depot = adj;
