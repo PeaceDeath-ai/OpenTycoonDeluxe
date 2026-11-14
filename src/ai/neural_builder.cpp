@@ -1641,24 +1641,31 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 
 	/* The throat connector tiles (gap/cont) already carry the platform-axis rail.
 	 * A corridor that wanders over them would lay a perpendicular straight on top
-	 * of that rail � a diamond crossing that tears the ring. They are not path
+	 * of that rail — a diamond crossing that tears the ring. They are not path
 	 * endpoints (only the four *portal* tiles are), so block them explicitly.
 	 * All rows are blocked: the 2-track throat lays a merge curve on the side
-	 * rows, which is just as incompatible with a crossing corridor. */
-	for (TileIndex end : {a_front, a_rear}) {
-		for (uint r = 0; r < site_a.tracks; r++) {
-			ignored.insert(portal_tile(end, site_a.axis, 1, r).base());
-			ignored.insert(portal_tile(end, site_a.axis, 2, r).base());
-			ignored.insert(portal_tile(end, site_a.axis, -1, r).base());
-			ignored.insert(portal_tile(end, site_a.axis, -2, r).base());
+	 * rows, which is just as incompatible with a crossing corridor.
+	 * EXCEPTION: an EXISTING station is the hub of the network - its throat
+	 * is exactly where the next line has to attach, so it must stay open.
+	 * Blocking it made every line after the first one unfindable. */
+	if (!site_a.existing) {
+		for (TileIndex end : {a_front, a_rear}) {
+			for (uint r = 0; r < site_a.tracks; r++) {
+				ignored.insert(portal_tile(end, site_a.axis, 1, r).base());
+				ignored.insert(portal_tile(end, site_a.axis, 2, r).base());
+				ignored.insert(portal_tile(end, site_a.axis, -1, r).base());
+				ignored.insert(portal_tile(end, site_a.axis, -2, r).base());
+			}
 		}
 	}
-	for (TileIndex end : {b_front, b_rear}) {
-		for (uint r = 0; r < site_b.tracks; r++) {
-			ignored.insert(portal_tile(end, site_b.axis, 1, r).base());
-			ignored.insert(portal_tile(end, site_b.axis, 2, r).base());
-			ignored.insert(portal_tile(end, site_b.axis, -1, r).base());
-			ignored.insert(portal_tile(end, site_b.axis, -2, r).base());
+	if (!site_b.existing) {
+		for (TileIndex end : {b_front, b_rear}) {
+			for (uint r = 0; r < site_b.tracks; r++) {
+				ignored.insert(portal_tile(end, site_b.axis, 1, r).base());
+				ignored.insert(portal_tile(end, site_b.axis, 2, r).base());
+				ignored.insert(portal_tile(end, site_b.axis, -1, r).base());
+				ignored.insert(portal_tile(end, site_b.axis, -2, r).base());
+			}
 		}
 	}
 
@@ -1813,6 +1820,23 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			       t == a_exit_cont  || t == a_entry_cont  ||
 			       t == b_entry_cont  || t == b_exit_cont;
 		};
+		/* The throat of an EXISTING hub station is already rail and belongs
+		 * to the hub: the new line attaches there, it may not be blocked by
+		 * the hub's own track. */
+		auto hub_throat = [&](TileIndex t) {
+			auto near = [&](TileIndex end, Axis axis, uint tracks) {
+				for (uint r = 0; r < tracks; r++) {
+					for (int k = -2; k <= 2; k++) {
+						if (k == 0) continue;
+						if (portal_tile(end, axis, k, r) == t) return true;
+					}
+				}
+				return false;
+			};
+			if (site_a.existing && (near(a_front, site_a.axis, site_a.tracks) || near(a_rear, site_a.axis, site_a.tracks))) return true;
+			if (site_b.existing && (near(b_front, site_b.axis, site_b.tracks) || near(b_rear, site_b.axis, site_b.tracks))) return true;
+			return false;
+		};
 		auto occupied_by_other = [&](TileIndex t) -> bool {
 			const TileType tt = GetTileType(t);
 			if (tt == TileType::Station) return true;
@@ -1825,6 +1849,7 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		for (const std::vector<TileIndex> *vec : { &outbound, &inbound }) {
 			for (TileIndex t : *vec) {
 				if (own_portal(t)) continue;
+				if (hub_throat(t)) continue;
 				if (!occupied_by_other(t)) continue;
 				blockers++;
 				if (why.empty()) {
