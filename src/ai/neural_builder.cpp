@@ -288,8 +288,10 @@ static bool FindDirectionalRailPath(
 	/* The turn rules (no 180, no double curve) make the plain Manhattan
 	 * heuristic optimistic, so the search needs a lot more nodes than a naive
 	 * estimate: 240k nodes were not enough on a 1024x1024 map and the plan
-	 * failed with "Outbound not found" although a corridor existed. */
-	int budget = std::min(std::max(120000 * map_scale, mdist * 4000), 900000);
+	 * failed with "Outbound not found" although a corridor existed. The wider
+	 * the band, the more nodes it needs. */
+	const int band_factor = (max_off_axis > 0) ? (1 + max_off_axis / 40) : 8;
+	int budget = std::min(std::max(60000 * map_scale, mdist * 1500) * band_factor, 2000000);
 
 	static const int dxs[4] = { 1, -1, 0, 0 };
 	static const int dys[4] = { 0, 0, 1, -1 };
