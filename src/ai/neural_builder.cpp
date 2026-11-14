@@ -2842,6 +2842,10 @@ bool NeuralBuilder::BuildOneTileStage()
 			AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE_FAIL",
 				"@" + std::to_string(cur.base()) + " -> " + std::to_string(next.base()) +
 				" span=" + std::to_string(span) + " no bridge type fits");
+			/* Without the span the ring is open: tear the attempt down. */
+			this->RollbackPendingBuild();
+			this->pending.active = false;
+			return true;
 		} else {
 			/* A bridge cannot start on a tile that already carries rail:
 			 * CmdBuildBridge answers STR_ERROR_MUST_REMOVE_RAILROAD_TRACK
@@ -2884,8 +2888,10 @@ bool NeuralBuilder::BuildOneTileStage()
 				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE_FAIL",
 					"@" + std::to_string(cur.base()) + " -> " + std::to_string(next.base()) +
 					" span=" + std::to_string(span) + " crosses an existing bridge");
-				this->pending.path_index++;
-				this->pending.next_step_tick = TimerGameTick::counter + this->pending.ticks_per_step;
+				/* A missing span is a hole in the ring: tear the attempt down
+				 * instead of laying the rest of the corridor around it. */
+				this->RollbackPendingBuild();
+				this->pending.active = false;
 				return true;
 			}
 
