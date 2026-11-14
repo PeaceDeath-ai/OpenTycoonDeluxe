@@ -1906,6 +1906,22 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 					if (why.empty()) why = "no bridge type for span " + std::to_string(span);
 					continue;
 				}
+				/* The ramps have to be plain ground: a station platform or
+				 * another bridge deck on a ramp makes the span impossible
+				 * (STR_ERROR_MUST_DEMOLISH_BRIDGE_FIRST / ...ROAD_TRACK). */
+				bool ramp_bad = false;
+				for (TileIndex ramp : {cur, nxt}) {
+					const TileType rtt = GetTileType(ramp);
+					if (rtt == TileType::Station || rtt == TileType::TunnelBridge) {
+						ramp_bad = true;
+						bridge_problems++;
+						if (why.empty()) {
+							why = "bridge ramp @" + std::to_string(ramp.base()) +
+							      " is a " + std::to_string((int)rtt);
+						}
+					}
+				}
+				if (ramp_bad) continue;
 				auto probe = Command<Commands::BuildBridge>::Do(
 					CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()) | DoCommandFlag::QueryCost,
 					nxt, cur, TransportType::Rail, btype, target_rt, INVALID_ROADTYPE);
@@ -2829,11 +2845,23 @@ bool NeuralBuilder::BuildOneTileStage()
 			 * CmdBuildBridge answers STR_ERROR_MUST_REMOVE_RAILROAD_TRACK
 			 * (0x105F), which killed a whole loop on a one-tile bridge. The
 			 * bridge brings its own deck, so plain rail on both ramps is ours
-			 * to remove. */
-			auto clear_ramp_rail = [&flags](TileIndex t) {
-				if (GetTileType(t) == TileType::Railway && IsPlainRailTile(t)) {
-					Command<Commands::LandscapeClear>::Do(flags, t);
+			 * to remove. Every bit is removed on its own and the result is
+			 * checked: a ramp that still carries rail must abort the span
+			 * instead of failing later inside the engine. */
+			auto clear_ramp_rail = [&flags](TileIndex t) -> bool {
+				if (!IsValidTile(t)) return false;
+				const TileType tt = GetTileType(t);
+				if (tt == TileType::Station) return false;
+				if (tt != TileType::Railway) return true;
+				bool cleared = true;
+				for (int tr = 0; tr < 6; tr++) {
+					const Track piece = static_cast<Track>(tr);
+					if (!GetTrackBits(t).Test(piece)) continue;
+					UpdateSignalsInBuffer();
+					if (!Command<Commands::RemoveRail>::Do(flags, t, piece).Succeeded()) cleared = false;
+					UpdateSignalsInBuffer();
 				}
+				return cleared;
 			};
 			/* Refuse to stack a new span on an existing one: check the whole
 			 * straight line between the ramps for any bridge/tunnel deck. */
@@ -2859,8 +2887,18 @@ bool NeuralBuilder::BuildOneTileStage()
 				return true;
 			}
 
-			clear_ramp_rail(cur);
-			clear_ramp_rail(next);
+			const bool ramp_ok = clear_ramp_rail(cur) && clear_ramp_rail(next);
+			if (!ramp_ok) {
+				AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "BRIDGE_FAIL",
+					"ramp @" + std::to_string(cur.base()) + " -> @" + std::to_string(next.base()) +
+					" still carries rail (type " + std::to_string((int)GetTileType(cur)) + "/" +
+					std::to_string((int)GetTileType(next)) + "); span not started");
+				this->pending.build_failed = true;
+				this->pending.build_fail_reason = "bridge_ramp_blocked";
+				this->RollbackPendingBuild();
+				this->pending.active = false;
+				return true;
+			}
 
 			/* CmdBuildBridge(tile_end, tile_start) builds the whole span
 			 * BETWEEN the two banks: every water tile in between becomes a
