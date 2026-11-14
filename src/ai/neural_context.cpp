@@ -46,7 +46,7 @@ AIPersonalityPreset GetAIPersonalityPreset()
 	return _current_preset;
 }
 
-std::string SerializeWorldContextToJSON((CompanyID company, [[maybe_unused]] CompanyPersonality personality))
+std::string SerializeWorldContextToJSON((CompanyID company, CompanyPersonality personality))
 {
 	std::ostringstream ss;
 	ss << "{\n";

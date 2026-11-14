@@ -71,7 +71,7 @@ struct NeuralRivalSummary {
  * @param personality Company's assigned personality archetype.
  * @return JSON formatted prompt payload.
  */
-std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality personality);
+std::string SerializeWorldContextToJSON(CompanyID company, [[maybe_unused]] CompanyPersonality personality);
 
 /**
  * Maps a CompanyID to a distinct personality style so competing bots exhibit diverse behaviors.
