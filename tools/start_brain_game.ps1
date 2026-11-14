@@ -11,7 +11,8 @@
 param(
     [switch]$NoGame,
     [string]$Model = 'deepseek-v4-pro',
-    [string]$Upstream = 'http://127.0.0.1:9655/v1/chat/completions'
+    [string]$Upstream = 'http://127.0.0.1:9655/v1/chat/completions',
+    [string]$Monitor = '2'
 )
 
 $root = 'E:\OpenTycoonDeluxe'
@@ -56,6 +57,9 @@ if ($NoGame) { exit 0 }
 Get-Process openttd -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 1
 $env:OTT_OPEN_AI_CHALLENGE = '1'
+# OTT_MONITOR=2 -> the game opens on the secondary monitor (the main one
+# stays free for work).
+$env:OTT_MONITOR = $Monitor
 Start-Process -FilePath 'cmd.exe' `
     -ArgumentList "/c `".\openttd.exe -v win32 -g > openttd_run.log 2>&1`"" `
     -WorkingDirectory $build -WindowStyle Hidden
