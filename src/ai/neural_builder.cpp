@@ -1475,8 +1475,11 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		if (s.success) return s;
 		s = try_build(tile);
 		if (s.success) return s;
-		/* Wider fallback: reuse a nearby hub/station in larger radius. */
-		s = FindExistingRailStation(decision.company, tile, 24);
+		/* Wider fallback: reuse a nearby hub/station in larger radius. The
+		 * second and third line of a network must hang on the hub of the
+		 * first one, otherwise every new line starts from scratch and
+		 * collides with the rails that are already on the map. */
+		s = FindExistingRailStation(decision.company, tile, 40);
 		if (s.success) return s;
 		return StationSiteResult{};
 	};
@@ -1785,6 +1788,152 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PLAN_CROSS",
 				"outbound and inbound share " + std::to_string(shared_count) +
 				" tiles | " + shared);
+		}
+	}
+
+	/* ====================== PREFLIGHT ======================
+	 * Полный расчёт маршрута ДО первой команды постройки.
+	 *
+	 * Первая линия занимает карту: рельсы, станции, мосты, депо. Маршрут,
+	 * который нельзя довести до конца, должен отклоняться ЗДЕСЬ — не
+	 * после того, как половина коридора уже уложена и в сети остался
+	 * мусор. Проверяем всё, что может помешать построению:
+	 *   1) каждый тайл коридора свободен (чужие рельсы/станции/мосты);
+	 *   2) каждый прыжок через воду реально перекрывается мостом;
+	 *   3) денег хватает на фактическое число тайлов + станции + депо;
+	 *   4) площадки станций не заняты постройками. */
+	{
+		std::string why;
+		uint blockers = 0;
+		uint bridge_problems = 0;
+
+		auto own_portal = [&](TileIndex t) {
+			return t == a_exit_portal || t == a_entry_portal ||
+			       t == b_entry_portal || t == b_exit_portal ||
+			       t == a_exit_cont  || t == a_entry_cont  ||
+			       t == b_entry_cont  || t == b_exit_cont;
+		};
+		auto occupied_by_other = [&](TileIndex t) -> bool {
+			const TileType tt = GetTileType(t);
+			if (tt == TileType::Station) return true;
+			if (tt == TileType::TunnelBridge) return true;
+			if (IsRailDepotTile(t)) return true;
+			if (tt == TileType::Railway && IsPlainRailTile(t)) return true;
+			return false;
+		};
+
+		for (const std::vector<TileIndex> *vec : { &outbound, &inbound }) {
+			for (TileIndex t : *vec) {
+				if (own_portal(t)) continue;
+				if (!occupied_by_other(t)) continue;
+				blockers++;
+				if (why.empty()) {
+					why = "corridor tile @" + std::to_string(t.base()) + "(" +
+					      std::to_string((int)TileX(t)) + "," + std::to_string((int)TileY(t)) + ") is occupied";
+				}
+			}
+		}
+
+		/* Every water jump must be bridgeable: the engine refuses a span that
+		 * crosses an existing bridge or whose ramp cannot stand on the shore.
+		 * Ask the engine with a query run instead of finding out half a
+		 * corridor later. */
+		auto check_bridges = [&](const std::vector<TileIndex> &path) {
+			for (size_t k = 0; k + 1 < path.size(); k++) {
+				const TileIndex cur = path[k], nxt = path[k + 1];
+				const int dist = (int)DistanceManhattan(cur, nxt);
+				if (dist <= 1) continue;
+				const uint span = (uint)dist - 1;
+				const int stepx = ((int)TileX(nxt) > (int)TileX(cur)) - ((int)TileX(nxt) < (int)TileX(cur));
+				const int stepy = ((int)TileY(nxt) > (int)TileY(cur)) - ((int)TileY(nxt) < (int)TileY(cur));
+				bool all_water = true;
+				for (uint m = 1; m <= span; m++) {
+					const TileIndex mid = TileXY((int)TileX(cur) + stepx * (int)m, (int)TileY(cur) + stepy * (int)m);
+					if (!IsValidTile(mid) || GetTileType(mid) != TileType::Water) { all_water = false; break; }
+				}
+				if (!all_water) {
+					bridge_problems++;
+					if (why.empty()) why = "gap at @" + std::to_string(cur.base()) + " is not water";
+					continue;
+				}
+				BridgeType btype = 0;
+				if (!FindBridgeTypeForLength(span, btype)) {
+					bridge_problems++;
+					if (why.empty()) why = "no bridge type for span " + std::to_string(span);
+					continue;
+				}
+				auto probe = Command<Commands::BuildBridge>::Do(
+					CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()) | DoCommandFlag::QueryCost,
+					nxt, cur, TransportType::Rail, btype, target_rt, INVALID_ROADTYPE);
+				if (!probe.Succeeded()) {
+					bridge_problems++;
+					if (why.empty()) {
+						why = "bridge rejected at @" + std::to_string(cur.base()) +
+						      " strid=" + std::to_string(probe.GetErrorMessage().base());
+					}
+				}
+			}
+		};
+		check_bridges(outbound);
+		check_bridges(inbound);
+
+		/* Station plots: they must be free of rails, stations, water and city
+		 * objects. The station command refuses them otherwise, and it does
+		 * so AFTER the corridor was planned — the classic "first route fine,
+		 * all the next ones broken" case. */
+		auto plot_blocked = [&](const StationSiteResult &s) -> bool {
+			if (!s.success || s.existing) return false;
+			const uint w = (s.axis == Axis::X) ? s.plat_len : s.tracks;
+			const uint h = (s.axis == Axis::X) ? s.tracks : s.plat_len;
+			for (uint y = 0; y < h; y++) {
+				for (uint x = 0; x < w; x++) {
+					const TileIndex t = s.site + TileDiffXY(x, y);
+					if (!IsValidTile(t)) return true;
+					const TileType tt = GetTileType(t);
+					if (tt == TileType::Railway || tt == TileType::Station || tt == TileType::Water ||
+							tt == TileType::Industry || tt == TileType::Object || IsRailDepotTile(t)) return true;
+				}
+			}
+			return false;
+		};
+		if (plot_blocked(site_a)) {
+			blockers++;
+			if (why.empty()) why = "station plot A @" + std::to_string(site_a.site.base()) + " is occupied";
+		}
+		if (plot_blocked(site_b)) {
+			blockers++;
+			if (why.empty()) why = "station plot B @" + std::to_string(site_b.site.base()) + " is occupied";
+		}
+
+		/* Budget on the real tile count, not on a guess. */
+		const uint real_tiles = (uint)(outbound.size() + inbound.size());
+		if (!infinite_money) {
+			const int64_t est_real = (int64_t)real_tiles * 350 + 120000 + 900000;
+			const int64_t money = Company::Get(decision.company)->money.base();
+			if (money < est_real) {
+				blockers++;
+				if (why.empty()) why = "budget " + std::to_string(est_real) + " > money " + std::to_string(money);
+			}
+		}
+
+		if (blockers == 0 && bridge_problems == 0) {
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PREFLIGHT_OK",
+				"tiles=" + std::to_string(real_tiles) +
+				" out=" + std::to_string(outbound.size()) +
+				" in=" + std::to_string(inbound.size()) +
+				" bridges=buildable budget_ok=1");
+		} else {
+			AIThoughtLog::GetInstance().LogStep(decision.company.base(), "PREFLIGHT_FAIL",
+				"blockers=" + std::to_string(blockers) +
+				" bridge_problems=" + std::to_string(bridge_problems) +
+				" tiles=" + std::to_string(real_tiles) + " | " + why);
+			/* Nothing was built yet except the portal rails: remove them and
+			 * blacklist the pair, so the brain does not try it again. */
+			cleanup_portals();
+			StrategicPlanner::GetInstance().RecordFailedRoute(decision.origin_id, decision.dest_id,
+				"preflight failed: " + why);
+			this->budget_reject_cooldown[{p_lo, p_hi}] = TimerGameTick::counter;
+			return false;
 		}
 	}
 

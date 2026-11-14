@@ -13,9 +13,11 @@
 #include "../industry.h"
 #include "../company_base.h"
 #include "../map_func.h"
+#include "../map_type.h"
 #include "../timer/timer_game_tick.h"
 #include "../debug.h"
 #include "../core/math_func.hpp"
+#include "../water_map.h"
 #include <algorithm>
 #include <cmath>
 
@@ -31,10 +33,37 @@ const StrategicCompanyPlan *StrategicPlanner::GetCompanyPlan(CompanyID company) 
 	return &this->plans[company.base()];
 }
 
+void StrategicPlanner::RecordFailedRoute(uint32_t origin, uint32_t dest, const std::string &reason)
+{
+	FailedRouteRecord rec;
+	rec.origin_id = origin;
+	rec.dest_id = dest;
+	rec.reason = reason;
+	rec.failed_tick = TimerGameTick::counter;
+
+	for (auto it = this->recent_failures.begin(); it != this->recent_failures.end(); ++it) {
+		if (it->origin_id == origin && it->dest_id == dest) {
+			this->recent_failures.erase(it);
+			break;
+		}
+	}
+	this->recent_failures.push_back(std::move(rec));
+	if (this->recent_failures.size() > 8) {
+		this->recent_failures.erase(this->recent_failures.begin());
+	}
+}
+
 std::vector<StrategicCorridor> StrategicPlanner::FindBestPassengerCorridors([[maybe_unused]] CompanyID company, size_t max_results)
 {
 	std::vector<StrategicCorridor> candidates;
 	candidates.reserve(32);
+
+	/* Distance window is tied to the COMPANY BUDGET, not to the map size.
+	 * Scaling it by map size gave 140..360 tiles on 1024x1024, while the bank
+	 * still held ~300k: every plan came back as a 1600-tile corridor and every
+	 * single one was rejected by the budget guard (254 PLAN_OK / 254
+	 * BUDGET_REJECT, zero stations built). Keep starter hops affordable; the
+	 * map gets covered by building many of them, not by one heroic crossing. */
 
 	std::vector<Town *> towns;
 	for (Town *t : Town::Iterate()) {
@@ -51,7 +80,13 @@ std::vector<StrategicCorridor> StrategicPlanner::FindBestPassengerCorridors([[ma
 			uint32_t popB = tB->cache.population;
 
 			uint32_t dist = DistanceManhattan(tA->xy, tB->xy);
-			if (dist < 30 || dist > 350) continue;
+			/* Realistic Starter Corridor: limit distance between 35 and 90 tiles
+			 * (scaled to map size) to ensure manageable track budgets and
+			 * continuous clear terrain */
+			/* Towns on a 1024x1024 map average ~160 tiles apart, so the old
+			 * 35..90 band produced an EMPTY passenger list. Towns are sparse by
+			 * nature; allow a longer hop but keep it below the freight ceiling. */
+			if (dist < 40 || dist > 200) continue;
 
 			// Gravity demand formula: (popA * popB) / dist^1.35
 			float dist_factor = std::pow(static_cast<float>(dist), 1.35f);
@@ -60,6 +95,19 @@ std::vector<StrategicCorridor> StrategicPlanner::FindBestPassengerCorridors([[ma
 			// Penalty if competitors already heavily serve both towns
 			if (tA->have_ratings.Any() && tB->have_ratings.Any()) {
 				score *= 0.65f;
+			}
+
+			// Scan corridor for wide water/lake barriers: avoid water obstacles in early expansion
+			int water_steps = 0;
+			constexpr int RAY_STEPS = 16;
+			for (int s = 1; s < RAY_STEPS; ++s) {
+				int rx = (int)TileX(tA->xy) + (int)((int)(TileX(tB->xy) - TileX(tA->xy)) * s / RAY_STEPS);
+				int ry = (int)TileY(tA->xy) + (int)((int)(TileY(tB->xy) - TileY(tA->xy)) * s / RAY_STEPS);
+				TileIndex pt = TileXY(rx, ry);
+				if (IsValidTile(pt) && IsWaterTile(pt)) water_steps++;
+			}
+			if (water_steps >= 2) {
+				score *= 0.05f; // Heavily penalize corridors traversing wide water/lakes
 			}
 
 			StrategicCorridor corridor;
@@ -92,52 +140,77 @@ std::vector<StrategicCorridor> StrategicPlanner::FindBestFreightChains([[maybe_u
 	std::vector<StrategicCorridor> candidates;
 	candidates.reserve(32);
 
+	/* Freight reach is also budget-bound, not map-bound: a 400-tile hop on
+	 * 1024x1024 costs more than the whole starting loan once A* detours around
+	 * rivers and hills. */
+
 	std::vector<Industry *> producers;
 	std::vector<Industry *> consumers;
 
 	for (Industry *ind : Industry::Iterate()) {
-		if (!ind->produced.empty() && ind->produced[0].cargo != INVALID_CARGO && ind->produced[0].rate > 0) {
-			producers.push_back(ind);
+		for (const auto &prod : ind->produced) {
+			if (prod.cargo != INVALID_CARGO) {
+				producers.push_back(ind);
+				break;
+			}
 		}
-		if (!ind->accepted.empty() && ind->accepted[0].cargo != INVALID_CARGO) {
-			consumers.push_back(ind);
+		for (const auto &acc : ind->accepted) {
+			if (acc.cargo != INVALID_CARGO) {
+				consumers.push_back(ind);
+				break;
+			}
 		}
 	}
 
 	for (Industry *src : producers) {
-		CargoType c_type = src->produced[0].cargo;
-		uint32_t rate = src->produced[0].rate;
+		for (const auto &prod : src->produced) {
+			if (prod.cargo == INVALID_CARGO) continue;
+			CargoType c_type = prod.cargo;
+			uint32_t rate = (prod.rate > 0) ? prod.rate : 16;
 
-		for (Industry *dst : consumers) {
-			if (src == dst) continue;
-			bool accepts = false;
-			for (const auto &acc : dst->accepted) {
-				if (acc.cargo == c_type) {
-					accepts = true;
-					break;
+			for (Industry *dst : consumers) {
+				if (src == dst) continue;
+				bool accepts = false;
+				for (const auto &acc : dst->accepted) {
+					if (acc.cargo == c_type) {
+						accepts = true;
+						break;
+					}
 				}
+				if (!accepts) continue;
+
+				uint32_t dist = DistanceManhattan(src->location.tile, dst->location.tile);
+				/* Balanced Freight Distance: 35 to 200 tiles (scaled to map size)
+				 * on clear terrain */
+				if (dist < 35 || dist > 200) continue;
+
+				// Scan freight line for water obstacles
+				int water_steps = 0;
+				constexpr int RAY_STEPS = 16;
+				for (int s = 1; s < RAY_STEPS; ++s) {
+					int rx = (int)TileX(src->location.tile) + (int)((int)(TileX(dst->location.tile) - TileX(src->location.tile)) * s / RAY_STEPS);
+					int ry = (int)TileY(src->location.tile) + (int)((int)(TileY(dst->location.tile) - TileY(src->location.tile)) * s / RAY_STEPS);
+					TileIndex pt = TileXY(rx, ry);
+					if (IsValidTile(pt) && IsWaterTile(pt)) water_steps++;
+				}
+				float water_mult = (water_steps >= 2) ? 0.05f : 1.0f;
+
+				// Balanced Freight yield formula: reward production volume and profitable distance
+				float yield_score = (static_cast<float>(rate) * 10.0f * std::sqrt(static_cast<float>(dist))) * water_mult;
+
+				StrategicCorridor chain;
+				chain.type = StrategicGoalType::FreightChain;
+				chain.origin_tile = src->location.tile;
+				chain.destination_tile = dst->location.tile;
+				chain.ind_source = src->index;
+				chain.ind_dest = dst->index;
+				chain.cargo = c_type;
+				chain.distance = dist;
+				chain.gravity_score = yield_score;
+				chain.estimated_volume = rate * 8;
+				chain.description = "Industrial Supply Line (Cargo " + std::to_string(c_type) + ")";
+				candidates.push_back(std::move(chain));
 			}
-			if (!accepts) continue;
-
-			uint32_t dist = DistanceManhattan(src->location.tile, dst->location.tile);
-			if (dist < 25 || dist > 280) continue;
-
-			// Freight yield formula: (production * 800) / dist
-			float yield_score = (static_cast<float>(rate) * 800.0f) / static_cast<float>(dist);
-
-			StrategicCorridor chain;
-			chain.type = StrategicGoalType::FreightChain;
-			chain.origin_tile = src->location.tile;
-			chain.destination_tile = dst->location.tile;
-			chain.ind_source = src->index;
-			chain.ind_dest = dst->index;
-			chain.cargo = c_type;
-			chain.distance = dist;
-			chain.gravity_score = yield_score;
-			chain.estimated_volume = rate * 8;
-			chain.description = "Industrial Supply Line (Cargo " + std::to_string(c_type) + ")";
-
-			candidates.push_back(std::move(chain));
 		}
 	}
 

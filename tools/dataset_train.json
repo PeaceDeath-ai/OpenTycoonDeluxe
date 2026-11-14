@@ -1,0 +1,914 @@
+[
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 49904}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 49904, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 49904}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 49904, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [2, 1], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 2, \"dest_id\": 1, \"budget\": 50000, \"reasoning\": \"High yield corridor 2->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 49904}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 49904, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [2, 1], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 2, \"dest_id\": 1, \"budget\": 50000, \"reasoning\": \"High yield corridor 2->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [2, 1], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 2, \"dest_id\": 1, \"budget\": 50000, \"reasoning\": \"High yield corridor 2->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 49904}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 49904, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [2, 1], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 2, \"dest_id\": 1, \"budget\": 50000, \"reasoning\": \"High yield corridor 2->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [2, 1], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 2, \"dest_id\": 1, \"budget\": 50000, \"reasoning\": \"High yield corridor 2->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [2, 1], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 2, \"dest_id\": 1, \"budget\": 50000, \"reasoning\": \"High yield corridor 2->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 49904}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 49904, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [2, 1], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 2, \"dest_id\": 1, \"budget\": 50000, \"reasoning\": \"High yield corridor 2->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [2, 1], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 2, \"dest_id\": 1, \"budget\": 50000, \"reasoning\": \"High yield corridor 2->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [2, 1], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 2, \"dest_id\": 1, \"budget\": 50000, \"reasoning\": \"High yield corridor 2->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [0, 1], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_FREIGHT\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 50000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [0, 1], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 1800000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [0, 1], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 1800000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [0, 1], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_FREIGHT\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 1800000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [0, 1], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 1800000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [0, 1], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_FREIGHT\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 1800000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [0, 1], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 1800000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [1, 2], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 1800000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [1, 2], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 1, \"dest_id\": 2, \"budget\": 50000, \"reasoning\": \"High yield corridor 1->2 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [0, 1], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 1800000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [0, 1], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_FREIGHT\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 1800000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 3, \"target_nodes\": [0, 1], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 1800000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 4, \"target_nodes\": [0, 1], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 0, \"dest_id\": 1, \"budget\": 1800000, \"reasoning\": \"High yield corridor 0->1 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [27, 239], \"allocated_budget\": 49904}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 27, \"dest_id\": 239, \"budget\": 49904, \"reasoning\": \"High yield corridor 27->239 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [27, 239], \"allocated_budget\": 49904}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 27, \"dest_id\": 239, \"budget\": 49904, \"reasoning\": \"High yield corridor 27->239 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [27, 135], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 27, \"dest_id\": 135, \"budget\": 50000, \"reasoning\": \"High yield corridor 27->135 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [83, 186], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 83, \"dest_id\": 186, \"budget\": 1800000, \"reasoning\": \"High yield corridor 83->186 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [83, 186], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 83, \"dest_id\": 186, \"budget\": 1800000, \"reasoning\": \"High yield corridor 83->186 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [27, 135], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 27, \"dest_id\": 135, \"budget\": 50000, \"reasoning\": \"High yield corridor 27->135 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [83, 186], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 83, \"dest_id\": 186, \"budget\": 1800000, \"reasoning\": \"High yield corridor 83->186 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [27, 135], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 27, \"dest_id\": 135, \"budget\": 50000, \"reasoning\": \"High yield corridor 27->135 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [9, 51], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 9, \"dest_id\": 51, \"budget\": 1800000, \"reasoning\": \"High yield corridor 9->51 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [83, 186], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 83, \"dest_id\": 186, \"budget\": 1800000, \"reasoning\": \"High yield corridor 83->186 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [27, 135], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 27, \"dest_id\": 135, \"budget\": 50000, \"reasoning\": \"High yield corridor 27->135 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 1, \"target_nodes\": [9, 51], \"allocated_budget\": 1800000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 9, \"dest_id\": 51, \"budget\": 1800000, \"reasoning\": \"High yield corridor 9->51 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  },
+  {
+    "instruction": "You are the Chief Strategic Officer of a railway transport company in OpenTTD. Analyze the topological world state, cargo yields, urban populations, and company finances. Output a strictly validated, optimal strategic construction decision in compact JSON.",
+    "input": "{\"company_id\": 2, \"target_nodes\": [27, 135], \"allocated_budget\": 50000}",
+    "output": "{\"action\": \"BUILD_PASSENGER\", \"origin_id\": 27, \"dest_id\": 135, \"budget\": 50000, \"reasoning\": \"High yield corridor 27->135 with proven operational return (profit delta: 0, rating: 50).\"}",
+    "profit": 0,
+    "rating": 50,
+    "outcome": "MARGINAL"
+  }
+]

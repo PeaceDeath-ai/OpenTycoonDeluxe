@@ -19,7 +19,15 @@
 
 #include "ai_gui.hpp"
 #include "ai_config.hpp"
+#include "../command_func.h"
+#include "../company_cmd.h"
+#include "ai_challenge_gui.h"
+#include "ai_thought_log_gui.h"
 #include "ai_info.hpp"
+#include "neural_context.h"
+#include "experience_memory.h"
+#include "neural_builder.h"
+#include "neural_server_mgr.h"
 #include "../script/script_gui.h"
 
 #include "../widgets/ai_widget.h"
@@ -81,6 +89,19 @@ static constexpr std::initializer_list<NWidgetPart> _nested_ai_config_widgets = 
 				EndContainer(),
 			EndContainer(),
 		EndContainer(),
+		/* Neural AI Challenge controls. */
+		NWidget(WWT_FRAME, Colours::Mauve), SetStringTip(STR_AI_CHALLENGE_SERVER_FRAME), SetPIP(0, WidgetDimensions::unscaled.vsep_sparse, 0),
+			NWidget(WWT_TEXT, Colours::Invalid, WID_AIC_AI_SERVER_STATUS), SetFill(1, 0),
+			NWidget(WWT_TEXT, Colours::Invalid, WID_AIC_AI_MODEL_NAME), SetFill(1, 0),
+			NWidget(WWT_PUSHTXTBTN, Colours::Yellow, WID_AIC_AI_SERVER_TOGGLE), SetFill(1, 0), SetStringTip(STR_AI_CHALLENGE_SERVER_START, STR_AI_CHALLENGE_SERVER_START_TOOLTIP),
+			NWidget(WWT_PUSHTXTBTN, Colours::Yellow, WID_AIC_AI_THOUGHT_LOG), SetFill(1, 0), SetStringTip(STR_AI_THOUGHT_LOG_OPEN, STR_AI_THOUGHT_LOG_OPEN_TOOLTIP),
+			NWidget(WWT_PUSHTXTBTN, Colours::Yellow, WID_AIC_AI_PERSONALITY), SetFill(1, 0), SetStringTip(STR_AI_CHALLENGE_PERSONALITY, STR_AI_CHALLENGE_PERSONALITY),
+		EndContainer(),
+		/* (AI competitors settings are provided by the game's native "AI Settings" above.) */
+		NWidget(WWT_FRAME, Colours::Mauve), SetStringTip(STR_AI_CHALLENGE_MEMORY_FRAME), SetPIP(0, WidgetDimensions::unscaled.vsep_sparse, 0),
+			NWidget(WWT_TEXT, Colours::Invalid, WID_AIC_AI_MEMORY_STATS), SetFill(1, 0),
+			NWidget(WWT_TEXT, Colours::Invalid, WID_AIC_AI_LAST_DECISION), SetFill(1, 0),
+		EndContainer(),
 	EndContainer(),
 };
 
@@ -99,6 +120,11 @@ struct AIConfigWindow : public Window {
 	CompanyID selected_slot = CompanyID::Invalid(); ///< The currently selected AI slot or \c CompanyID::Invalid().
 	int line_height = 0; ///< Height of a single AI-name line.
 	Scrollbar *vscroll = nullptr; ///< Cache of the vertical scrollbar.
+
+	size_t cached_decisions = 0;
+	size_t cached_failures = 0;
+	size_t cached_taboo = 0;
+	std::string cached_last_decision;
 
 	AIConfigWindow() : Window(_ai_config_desc)
 	{
@@ -127,6 +153,40 @@ struct AIConfigWindow : public Window {
 			case WID_AIC_INTERVAL:
 				return GetString(STR_AI_CONFIG_COMPETITORS_INTERVAL, GetGameSettings().difficulty.competitors_interval);
 
+			case WID_AIC_AI_SERVER_STATUS:
+				if (NeuralServerManager::GetInstance().IsServerRunning()) {
+					return GetString(STR_AI_CHALLENGE_SERVER_ONLINE, static_cast<uint64_t>(NeuralServerManager::GetInstance().GetPort()));
+				}
+				return GetString(STR_AI_CHALLENGE_SERVER_OFFLINE);
+
+			case WID_AIC_AI_SERVER_TOGGLE:
+				return GetString(NeuralServerManager::GetInstance().IsServerRunning() ? STR_AI_CHALLENGE_SERVER_STOP : STR_AI_CHALLENGE_SERVER_START);
+
+			case WID_AIC_AI_MODEL_NAME:
+				return GetString(STR_AI_CHALLENGE_MODEL, NeuralServerManager::GetInstance().GetEngineDescription());
+
+			case WID_AIC_AI_PERSONALITY: {
+				StringID preset = STR_AI_CHALLENGE_PRESET_MIXED;
+				switch (GetAIPersonalityPreset()) {
+					case AIPersonalityPreset::Passenger:  preset = STR_AI_CHALLENGE_PRESET_PASSENGER; break;
+					case AIPersonalityPreset::Freight:    preset = STR_AI_CHALLENGE_PRESET_FREIGHT; break;
+					case AIPersonalityPreset::Balanced:   preset = STR_AI_CHALLENGE_PRESET_BALANCED; break;
+					case AIPersonalityPreset::Aggressive: preset = STR_AI_CHALLENGE_PRESET_AGGRESSIVE; break;
+					case AIPersonalityPreset::Mixed:
+					default: break;
+				}
+				return GetString(STR_AI_CHALLENGE_PERSONALITY, GetString(preset));
+			}
+
+			case WID_AIC_AI_MEMORY_STATS:
+				return GetString(STR_AI_CHALLENGE_MEMORY_STATS,
+					static_cast<uint64_t>(ExperienceMemory::GetInstance().GetTotalDecisions()),
+					static_cast<uint64_t>(ExperienceMemory::GetInstance().GetFailureCount()),
+					static_cast<uint64_t>(ExperienceMemory::GetInstance().GetTabooCount()));
+
+			case WID_AIC_AI_LAST_DECISION:
+				return GetString(STR_AI_CHALLENGE_LAST_DECISION, NeuralBuilder::GetInstance().GetLastDecisionText());
+
 			default:
 				return this->Window::GetWidgetString(widget, stringid);
 		}
@@ -146,6 +206,13 @@ struct AIConfigWindow : public Window {
 				this->line_height = GetCharacterHeight(FontSize::Normal) + padding.height;
 				fill.height = resize.height = this->line_height;
 				size.height = 8 * this->line_height;
+				break;
+
+			case WID_AIC_AI_SERVER_STATUS:
+			case WID_AIC_AI_MODEL_NAME:
+			case WID_AIC_AI_MEMORY_STATS:
+			case WID_AIC_AI_LAST_DECISION:
+				size.height = std::max<uint>(size.height, static_cast<uint>(GetCharacterHeight(FontSize::Normal)));
 				break;
 		}
 	}
@@ -293,6 +360,33 @@ struct AIConfigWindow : public Window {
 				ShowScriptSettingsWindow(this->selected_slot);
 				break;
 
+			case WID_AIC_AI_SERVER_TOGGLE:
+				if (NeuralServerManager::GetInstance().IsServerRunning()) {
+					NeuralServerManager::GetInstance().StopServer();
+				} else {
+					NeuralServerManager::GetInstance().StartServer();
+				}
+				this->SetDirty();
+				break;
+
+			case WID_AIC_AI_THOUGHT_LOG:
+				ShowAIThoughtLogWindow();
+				break;
+
+			case WID_AIC_AI_PERSONALITY: {
+				AIPersonalityPreset preset = GetAIPersonalityPreset();
+				switch (preset) {
+					case AIPersonalityPreset::Mixed:      preset = AIPersonalityPreset::Passenger; break;
+					case AIPersonalityPreset::Passenger:  preset = AIPersonalityPreset::Freight; break;
+					case AIPersonalityPreset::Freight:    preset = AIPersonalityPreset::Balanced; break;
+					case AIPersonalityPreset::Balanced:   preset = AIPersonalityPreset::Aggressive; break;
+					case AIPersonalityPreset::Aggressive: preset = AIPersonalityPreset::Mixed; break;
+				}
+				SetAIPersonalityPreset(preset);
+				this->InvalidateData();
+				break;
+			}
+
 			case WID_AIC_CONTENT_DOWNLOAD:
 				if (!_network_available) {
 					ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_NOTAVAILABLE), {}, WarningLevel::Error);
@@ -300,6 +394,25 @@ struct AIConfigWindow : public Window {
 					ShowNetworkContentListWindow(nullptr, ContentType::Ai);
 				}
 				break;
+		}
+	}
+
+	void OnRealtimeTick(uint delta_ms) override
+	{
+		if (delta_ms < 250) return;
+
+		const size_t decisions = ExperienceMemory::GetInstance().GetTotalDecisions();
+		const size_t failures = ExperienceMemory::GetInstance().GetFailureCount();
+		const size_t taboo = ExperienceMemory::GetInstance().GetTabooCount();
+		const std::string &last = NeuralBuilder::GetInstance().GetLastDecisionText();
+
+		if (decisions != this->cached_decisions || failures != this->cached_failures ||
+				taboo != this->cached_taboo || last != this->cached_last_decision) {
+			this->cached_decisions = decisions;
+			this->cached_failures = failures;
+			this->cached_taboo = taboo;
+			this->cached_last_decision = last;
+			this->SetDirty();
 		}
 	}
 

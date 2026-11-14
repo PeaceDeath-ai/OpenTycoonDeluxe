@@ -46,7 +46,7 @@ AIPersonalityPreset GetAIPersonalityPreset()
 	return _current_preset;
 }
 
-std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality personality)
+std::string SerializeWorldContextToJSON((CompanyID company, [[maybe_unused]] CompanyPersonality personality))
 {
 	std::ostringstream ss;
 	ss << "{\n";
@@ -346,6 +346,17 @@ std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality pe
 		   << ", \"dest_id\": " << recent_fails[i].dest_id
 		   << ", \"status\": \"BLOCKED\""
 		   << ", \"reason\": \"" << recent_fails[i].reason << "\"}";
+	}
+	/* The route that is being built right now is not available either: the
+	 * brain kept picking the same pair again and again while the pipeline
+	 * was busy with it. */
+	const auto pending_pair = NeuralBuilder::GetInstance().GetPendingPair();
+	if (pending_pair.first != UINT32_MAX) {
+		if (!recent_fails.empty()) ss << ",\n";
+		ss << "    {\"origin_id\": " << pending_pair.first
+		   << ", \"dest_id\": " << pending_pair.second
+		   << ", \"status\": \"IN_PROGRESS\""
+		   << ", \"reason\": \"route is already under construction\"}";
 	}
 	ss << "\n  ]\n";
 	ss << "}\n";

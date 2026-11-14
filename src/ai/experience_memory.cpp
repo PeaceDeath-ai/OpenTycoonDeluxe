@@ -98,6 +98,15 @@ float ExperienceMemory::GetNegativePenalty(uint32_t origin_id, uint32_t dest_id)
 	return 0.0f;
 }
 
+size_t ExperienceMemory::GetFailureCount() const
+{
+	size_t failures = 0;
+	for (const auto &rec : this->records) {
+		if (rec.outcome == ExperienceOutcome::CatastrophicFailure) failures++;
+	}
+	return failures;
+}
+
 void ExperienceMemory::SaveDataset(const std::string &filepath) const
 {
 	std::ofstream out(filepath, std::ios::app);

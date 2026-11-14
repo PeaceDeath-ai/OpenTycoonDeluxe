@@ -79,6 +79,15 @@ public:
 	 */
 	void LoadDataset(const std::string &filepath = "ai_experience.jsonl");
 
+	/** @return Total number of strategic decisions recorded in this session. */
+	size_t GetTotalDecisions() const { return this->records.size(); }
+
+	/** @return Number of decisions classified as catastrophic failures. */
+	size_t GetFailureCount() const;
+
+	/** @return Number of corridors currently flagged in taboo memory. */
+	size_t GetTabooCount() const { return this->taboo_penalties.size(); }
+
 private:
 	uint32_t next_ticket_id = 1;
 	std::vector<ExperienceRecord> records;

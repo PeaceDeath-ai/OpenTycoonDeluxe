@@ -12,9 +12,14 @@
 #include "../core/bitmath_func.hpp"
 #include "../company_base.h"
 #include "../company_func.h"
+#include "../company_cmd.h"
+#include "../command_func.h"
 #include "../network/network.h"
 #include "../window_func.h"
 #include "../framerate_type.h"
+#include "../timer/timer_game_tick.h"
+#include "../openttd.h"
+#include <cstdlib>
 #include "ai_scanner.hpp"
 #include "ai_instance.hpp"
 #include "ai_config.hpp"
@@ -27,6 +32,7 @@
 #include "ai.hpp"
 
 #include "../safeguards.h"
+#include <fstream>
 
 /* static */ uint AI::frame_counter = 0;
 /* static */ std::unique_ptr<AIScannerInfo> AI::scanner_info = nullptr;
@@ -40,6 +46,9 @@
 
 /* static */ void AI::StartNew(CompanyID company)
 {
+	std::ofstream _dbg("ai_startnew.log", std::ios::app);
+	_dbg << "StartNew company=" << company.base() << " tick=" << _settings_game.difficulty.competitor_speed << "\n";
+	_dbg.close();
 	assert(Company::IsValidID(company));
 
 	/* Clients shouldn't start AIs */
@@ -55,20 +64,24 @@
 	}
 
 	AIInfo *info = config->GetInfo();
-	if (info == nullptr) {
+	if (info == nullptr && AI::scanner_info != nullptr) {
 		info = AI::scanner_info->SelectRandomAI();
-		assert(info != nullptr);
-		/* Load default data and store the name in the settings */
-		config->Change(info->GetName(), -1, false);
+		if (info != nullptr) {
+			/* Load default data and store the name in the settings */
+			config->Change(info->GetName(), -1, false);
+		}
 	}
 	config->AnchorUnchangeableSettings();
 
 	c->ai_info = info;
 	assert(c->ai_instance == nullptr);
-	c->ai_instance = std::make_unique<AIInstance>();
-	c->ai_instance->Initialize(info);
-	c->ai_instance->LoadOnStack(config->GetToLoadData());
-	config->SetToLoadData(nullptr);
+	/* Native neural AI does not require a Squirrel script module. */
+	if (info != nullptr) {
+		c->ai_instance = std::make_unique<AIInstance>();
+		c->ai_instance->Initialize(info);
+		c->ai_instance->LoadOnStack(config->GetToLoadData());
+		config->SetToLoadData(nullptr);
+	}
 
 	InvalidateWindowClassesData(WindowClass::ScriptDebug, -1);
 	return;
@@ -89,6 +102,51 @@ static constexpr PerformanceElement GetAIPerformanceElement(CompanyID company)
 	/* If we are in networking, only servers run this function, and that only if it is allowed */
 	if (_networking && (!_network_server || !_settings_game.ai.ai_in_multiplayer)) return;
 
+	/* DEBUG: Check if AI is running */
+	static bool first_call = true;
+	if (first_call) {
+		first_call = false;
+		std::ofstream dbg("ai_debug_console.log", std::ios::app);
+		if (dbg.is_open()) {
+			dbg << "[DEBUG] AI::GameLoop first call! frame_counter=" << AI::frame_counter << " networking=" << _networking << " server=" << _network_server << "\n";
+			int ai_count = 0;
+			for (const Company *cc : Company::Iterate()) {
+				if (cc->is_ai) ai_count++;
+				dbg << "[DEBUG] Company " << (int)cc->index.base() << " is_ai=" << cc->is_ai << "\n";
+			}
+			dbg << "[DEBUG] Total AI companies: " << ai_count << "\n";
+		}
+	}
+
+	/* DEBUG: Log every 50th tick */
+	if (AI::frame_counter % 50 == 0) {
+		std::ofstream dbg("ai_debug_console.log", std::ios::app);
+		if (dbg.is_open()) {
+			dbg << "[DEBUG] Tick " << AI::frame_counter << " pause_mode=" << _pause_mode.Any() << "\n";
+		}
+	}
+
+	/* Hands-free debug: auto-start a neural AI company when OTT_OPEN_AI_CHALLENGE
+	 * is set, so -g runs exercise the builder without GUI clicks. */
+	{
+		static bool autostart_attempted = false;
+		const char *challenge = std::getenv("OTT_OPEN_AI_CHALLENGE");
+		if (!autostart_attempted && challenge != nullptr && *challenge != '\0' && *challenge != '0' &&
+				_game_mode == GameMode::Normal && AI::frame_counter > 60) {
+			int ai_count = 0;
+			for (const Company *cc : Company::Iterate()) if (cc->is_ai) ai_count++;
+			if (ai_count < 1) {
+				autostart_attempted = true;
+				Command<Commands::CompanyControl>::Post(CompanyCtrlAction::NewAI, CompanyID::Invalid(),
+					CompanyRemoveReason::None, ClientID::Invalid);
+				std::ofstream dbg("ai_debug_console.log", std::ios::app);
+				if (dbg.is_open()) dbg << "[DEBUG] Auto-started neural AI company (OTT_OPEN_AI_CHALLENGE)\n";
+			} else {
+				autostart_attempted = true;
+			}
+		}
+	}
+
 	/* The speed with which AIs go, is limited by the 'competitor_speed' */
 	AI::frame_counter++;
 	assert(_settings_game.difficulty.competitor_speed <= 4);
@@ -99,16 +157,26 @@ static constexpr PerformanceElement GetAIPerformanceElement(CompanyID company)
 
 	for (const Company *c : Company::Iterate()) {
 		if (c->is_ai) {
+			/* Single Bot Mode: focus construction strictly on first active AI competitor */
 			PerformanceMeasurer framerate(GetAIPerformanceElement(c->index));
 			AutoRestoreBackup cur_company(_current_company, c->index);
-			c->ai_instance->GameLoop();
+			if (c->ai_instance != nullptr) c->ai_instance->GameLoop();
 
 			// Multi-Agent Neural Competitor cycle:
 			// 1. Audit active routes and learn from operational profits/losses
 			NeuralBuilder::GetInstance().AuditOperationalRoutes(c->index);
 
 			// 2. Periodic strategic deliberation with personality-driven goals & taboo penalty memory
-			if ((AI::frame_counter & 511) == 0 && (CompanyID)GB(AI::frame_counter, 9, 4) == c->index) {
+			/* Single Bot Focus & In-Flight Protection: Only Company 1 queries LLM, and only when previous query completed.
+			 * Do not even ask while the builder is busy: the decision would
+			 * arrive too late (the pipeline busy guard throws it away) and
+			 * every useless question burns a request of the web proxy. */
+			if (c->index.base() == 1 && (AI::frame_counter & 127) == 0 &&
+					!NeuralBuilder::GetInstance().IsBuilderBusy()) {
+				std::ofstream dbg("ai_debug_console.log", std::ios::app);
+				if (dbg.is_open()) {
+					dbg << "[DEBUG] AI condition triggered at tick " << AI::frame_counter << " ai_instance=" << (c->ai_instance != nullptr) << "\n";
+				}
 				StrategicPlanner::GetInstance().EvaluateCompanyStrategy(c->index);
 				CompanyPersonality pers = GetCompanyPersonality(c->index);
 				NeuralBridge::GetInstance().QueryDecisionAsync(c->index, pers, [](const NeuralDecision &dec) {
@@ -118,7 +186,7 @@ static constexpr PerformanceElement GetAIPerformanceElement(CompanyID company)
 
 			/* Occasionally collect garbage; every 255 ticks do one company.
 			 * Effectively collecting garbage once every two months per AI. */
-			if ((AI::frame_counter & 255) == 0 && (CompanyID)GB(AI::frame_counter, 8, 4) == c->index) {
+			if (c->ai_instance != nullptr && (AI::frame_counter & 255) == 0 && (CompanyID)GB(AI::frame_counter, 8, 4) == c->index) {
 				c->ai_instance->CollectGarbage();
 			}
 		} else {
@@ -140,7 +208,7 @@ static constexpr PerformanceElement GetAIPerformanceElement(CompanyID company)
 	AutoRestoreBackup cur_company(_current_company, company);
 	Company *c = Company::Get(company);
 
-	c->ai_instance.reset();
+	if (c->ai_instance != nullptr) c->ai_instance.reset();
 	c->ai_info = nullptr;
 	c->ai_config.reset();
 

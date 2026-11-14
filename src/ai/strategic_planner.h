@@ -52,10 +52,24 @@ struct StrategicCompanyPlan {
 	StrategicCorridor current_goal{};
 };
 
+/** Record of a failed construction attempt to feed back into model context. */
+struct FailedRouteRecord {
+	uint32_t origin_id = 0;
+	uint32_t dest_id = 0;
+	std::string reason;
+	uint32_t failed_tick = 0;
+};
+
 /** Main singleton/manager for Next-Gen AI Strategic Planning. */
 class StrategicPlanner {
 public:
 	static StrategicPlanner &GetInstance();
+
+	/** Record an engineering failure so the LLM Director immediately blacklists this pair. */
+	void RecordFailedRoute(uint32_t origin, uint32_t dest, const std::string &reason);
+
+	/** Check recent failure feedback to serialize into LLM prompt. */
+	const std::vector<FailedRouteRecord> &GetRecentFailures() const { return this->recent_failures; }
 
 	/**
 	 * Run quarterly or periodic strategic evaluation for an AI competitor.
@@ -88,6 +102,7 @@ public:
 
 private:
 	std::array<StrategicCompanyPlan, MAX_COMPANIES> plans{};
+	std::vector<FailedRouteRecord> recent_failures;
 };
 
 #endif /* STRATEGIC_PLANNER_H */

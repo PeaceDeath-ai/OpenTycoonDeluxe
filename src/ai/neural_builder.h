@@ -27,6 +27,17 @@ public:
 	/** @return Number of routes dispatched to construction since start. */
 	uint32_t GetBuiltRouteCount() const { return this->built_route_count; }
 
+	/**
+	 * @return The pair that is currently under construction, or
+	 *         (UINT32_MAX, UINT32_MAX) when the builder is idle. The brain
+	 *         must not pick a pair that is already being built.
+	 */
+	std::pair<uint32_t, uint32_t> GetPendingPair() const
+	{
+		if (!this->pending.active) return { UINT32_MAX, UINT32_MAX };
+		return { this->pending.origin_id, this->pending.dest_id };
+	}
+
 	/** @return Number of finished passenger lines (for brain balance). */
 	uint32_t GetBuiltPassengerRouteCount() const { return this->built_passenger_count; }
 
@@ -156,6 +167,10 @@ private:
 	uint32_t built_freight_count = 0;
 
 	bool HasUnfinishedRoute(CompanyID company) const;
+
+public:
+	/** @return True while a route is being built (the brain must stay quiet). */
+	bool IsBuilderBusy() const { return this->pending.active; }
 };
 
 #endif /* NEURAL_BUILDER_H */

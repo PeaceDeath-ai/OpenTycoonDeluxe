@@ -25,6 +25,15 @@ enum class CompanyPersonality : uint8_t {
 	AggressiveRaider, ///< Opportunistic competitor targeting rival players' highest-margin cities
 };
 
+/** Behaviour preset selectable from the AI Challenge window. */
+enum class AIPersonalityPreset : uint8_t {
+	Mixed,      ///< Rotating mix of all four archetypes
+	Passenger,  ///< Every competitor leans to passenger express
+	Freight,    ///< Every competitor leans to heavy freight
+	Balanced,   ///< Every competitor is regionally balanced
+	Aggressive, ///< Every competitor is an aggressive raider
+};
+
 /** Compact city descriptor for neural model prompt. */
 struct NeuralTownSummary {
 	TownID id = TownID::Invalid();
@@ -70,5 +79,11 @@ std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality pe
  * @return Assigned personality archetype.
  */
 CompanyPersonality GetCompanyPersonality(CompanyID company);
+
+/** Set the behaviour preset applied to all competitors. */
+void SetAIPersonalityPreset(AIPersonalityPreset preset);
+
+/** @return The currently active behaviour preset. */
+AIPersonalityPreset GetAIPersonalityPreset();
 
 #endif /* NEURAL_CONTEXT_H */

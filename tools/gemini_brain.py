@@ -216,7 +216,10 @@ def normalize_pair_pool(world):
             continue
     blocked = set()
     for fb in world.get("recent_construction_feedback") or []:
-        if str(fb.get("status", "")).upper() == "BLOCKED":
+        status = str(fb.get("status", "")).upper()
+        # BLOCKED: the route failed. IN_PROGRESS: the route is being built
+        # right now - picking it again would just waste a decision.
+        if status in ("BLOCKED", "IN_PROGRESS"):
             blocked.add((int(fb.get("origin_id", -1)), int(fb.get("dest_id", -1))))
     return pool, blocked
 

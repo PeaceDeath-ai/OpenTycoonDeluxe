@@ -21,4 +21,12 @@ add_files(
     neural_bridge.h
     neural_builder.cpp
     neural_builder.h
+    neural_server_mgr.cpp
+    neural_server_mgr.h
+    ai_challenge_gui.cpp
+    ai_challenge_gui.h
+    ai_thought_log.cpp
+    ai_thought_log.h
+    ai_thought_log_gui.cpp
+    ai_thought_log_gui.h
 )
