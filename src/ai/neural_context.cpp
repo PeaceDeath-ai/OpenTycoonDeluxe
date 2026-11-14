@@ -160,7 +160,10 @@ std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality pe
 		groups.push_back(std::move(g));
 	}
 	std::vector<FreightPair> valid_pairs;
-	const size_t max_pairs = 40;
+	/* The brain needs a wide choice: after a dozen blocked pairs a list of
+	 * forty is already mostly unusable. Round-robin over the cargo groups
+	 * keeps the list diverse (every cargo type is represented). */
+	const size_t max_pairs = 80;
 	std::vector<size_t> idx(groups.size(), 0);
 	bool any = true;
 	while (valid_pairs.size() < max_pairs && any) {

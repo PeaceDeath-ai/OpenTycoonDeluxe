@@ -289,7 +289,7 @@ static bool FindDirectionalRailPath(
 	 * heuristic optimistic, so the search needs a lot more nodes than a naive
 	 * estimate: 240k nodes were not enough on a 1024x1024 map and the plan
 	 * failed with "Outbound not found" although a corridor existed. */
-	int budget = std::min(std::max(80000 * map_scale, mdist * 3000), 400000);
+	int budget = std::min(std::max(120000 * map_scale, mdist * 4000), 900000);
 
 	static const int dxs[4] = { 1, -1, 0, 0 };
 	static const int dys[4] = { 0, 0, 1, -1 };
