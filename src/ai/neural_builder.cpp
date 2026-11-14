@@ -458,6 +458,15 @@ static bool FindDirectionalRailPath(
 							probe, cur.tile, TransportType::Rail, btype, rt, INVALID_ROADTYPE);
 						UpdateSignalsInBuffer();
 						if (r.Succeeded()) {
+							/* The far bank must be real land. If the tile
+							 * behind it is water as well, the corridor needs a
+							 * SECOND bridge right behind the first one, and
+							 * the gap between the two decks stays open: the
+							 * train drives into the water and stops there
+							 * (two bridges with water in between, seen in
+							 * the track dump). */
+							const TileIndex behind = TileXY(cx + dxs[i] * (blen + 1), cy + dys[i] * (blen + 1));
+							if (IsValidTile(behind) && GetTileType(behind) == TileType::Water) continue;
 							bridge_dest = probe;
 							step_cost = blen * (COST_TILE + COST_BRIDGE_PER_TILE);
 							break;
@@ -1881,6 +1890,16 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 					if (why.empty()) why = "gap at @" + std::to_string(cur.base()) + " is not water";
 					continue;
 				}
+				/* A second bridge right behind the first one (without land
+				 * in between) leaves a hole between the two decks. */
+				{
+					const TileIndex behind = TileXY((int)TileX(nxt) + stepx, (int)TileY(nxt) + stepy);
+					if (IsValidTile(behind) && GetTileType(behind) == TileType::Water) {
+						bridge_problems++;
+						if (why.empty()) why = "bridge behind bridge at @" + std::to_string(cur.base());
+						continue;
+					}
+				}
 				BridgeType btype = 0;
 				if (!FindBridgeTypeForLength(span, btype)) {
 					bridge_problems++;
@@ -2704,8 +2723,14 @@ bool NeuralBuilder::BuildOneTileStage()
 
 	/* A bridge or tunnel ramp already carries its own rail deck. Laying rail on
 	 * it again either fails or rewrites the tile into plain rail, which tears the
-	 * span apart and leaves the far bank orphaned � skip such tiles outright. */
-	if (tt == TileType::TunnelBridge) {
+	 * span apart and leaves the far bank orphaned — skip such tiles outright.
+	 * EXCEPTION: when the NEXT tile is another water jump, the ramp is the
+	 * far bank of this span and the second span has to start here. Skipping
+	 * it would leave a hole between the two decks with water in it: the
+	 * train drives into the water and stops there for ever. Let the bridge
+	 * branch handle it (it refuses the span and the line is rolled back). */
+	const bool next_is_jump = (next != INVALID_TILE) && (DistanceManhattan(cur, next) > 1);
+	if (tt == TileType::TunnelBridge && !next_is_jump) {
 		this->pending.path_index++;
 		this->pending.next_step_tick = TimerGameTick::counter + this->pending.ticks_per_step;
 		return true;
