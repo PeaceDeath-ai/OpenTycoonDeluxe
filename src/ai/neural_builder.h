@@ -112,6 +112,10 @@ private:
 		StationID station_a = StationID::Invalid();
 		StationID station_b = StationID::Invalid();
 		TileIndex depot = INVALID_TILE;
+		/** The train bought for this route. A rollback has to sell it again:
+		 * a train parked in a depot whose line was erased is what made a
+		 * "line" appear and vanish without a trace. */
+		VehicleID train_id = VehicleID::Invalid();
 		std::string reasoning;
 
 		/* Portal endpoints of the planned loop. Throat tiles already carry track,

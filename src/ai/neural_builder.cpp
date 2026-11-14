@@ -2495,6 +2495,31 @@ void NeuralBuilder::RollbackPendingBuild()
 	AutoRestoreBackup cur_company(_current_company, this->pending.company);
 	auto flags = DoCommandFlags{DoCommandFlag::Execute};
 
+	/* What exactly is about to disappear? The operator sees a line being
+	 * built and then it vanishes - the log must say what was removed and
+	 * why, otherwise it looks like a ghost. */
+	const size_t out_len = this->pending.outbound_path.size();
+	const size_t in_len = this->pending.inbound_path.size();
+	const bool in_inbound = (this->pending.stage == BuildStage::BuildInbound ||
+	                         this->pending.stage == BuildStage::Depot ||
+	                         this->pending.stage == BuildStage::Signals ||
+	                         this->pending.stage == BuildStage::Fleet);
+	AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ROLLBACK_BEGIN",
+		"reason=" + (this->pending.build_fail_reason.empty() ? std::string("unknown") : this->pending.build_fail_reason) +
+		" stage=" + std::to_string((int)this->pending.stage) +
+		" out_tiles=" + std::to_string(out_len) +
+		" in_tiles=" + std::to_string(in_len) +
+		" laid_out=" + std::to_string((int)this->pending.path_index) +
+		" A=@" + std::to_string(this->pending.site_a.base()) +
+		" B=@" + std::to_string(this->pending.site_b.base()) +
+		" depot=@" + std::to_string(this->pending.depot.base()) +
+		" train=" + std::to_string(this->pending.train_id.base()));
+
+	uint rails_removed = 0;
+	uint stations_removed = 0;
+	uint trains_removed = 0;
+	uint depots_removed = 0;
+
 	auto remove_path = [&](const std::vector<TileIndex> &path, size_t upto) {
 		const size_t n = std::min(upto, path.size());
 		for (size_t k = 0; k < n; k++) {
@@ -2510,13 +2535,10 @@ void NeuralBuilder::RollbackPendingBuild()
 				UpdateSignalsInBuffer();
 			}
 			UpdateSignalsInBuffer();
+			if (!IsPlainRailTile(t)) rails_removed++;
 		}
 	};
 
-	const bool in_inbound = (this->pending.stage == BuildStage::BuildInbound ||
-	                         this->pending.stage == BuildStage::Depot ||
-	                         this->pending.stage == BuildStage::Signals ||
-	                         this->pending.stage == BuildStage::Fleet);
 	if (in_inbound) {
 		/* Outbound was fully laid for this attempt; inbound partially laid. */
 		remove_path(this->pending.outbound_path, this->pending.outbound_path.size());
@@ -2546,6 +2568,7 @@ void NeuralBuilder::RollbackPendingBuild()
 					if (GetTileType(t) == TileType::Station) {
 						UpdateSignalsInBuffer();
 						Command<Commands::LandscapeClear>::Do(flags, t);
+						stations_removed++;
 					}
 				}
 			}
@@ -2573,8 +2596,35 @@ void NeuralBuilder::RollbackPendingBuild()
 	cleanup_station(this->pending.site_a, this->pending.site_a_existing);
 	cleanup_station(this->pending.site_b, this->pending.site_b_existing);
 
+	/* The train and the depot belong to the route that is being undone: they
+	 * must disappear with it. Leaving a depot (and a train parked in it)
+	 * behind an erased line is what made a "line" appear and then vanish
+	 * without a trace. */
+	if (this->pending.train_id != VehicleID::Invalid()) {
+		Vehicle *v = Vehicle::GetIfValid(this->pending.train_id);
+		if (v != nullptr) {
+			UpdateSignalsInBuffer();
+			if (Command<Commands::SellVehicle>::Do(flags, this->pending.train_id, true, false, ClientID::Invalid()).Succeeded()) {
+				trains_removed++;
+			}
+		}
+		this->pending.train_id = VehicleID::Invalid();
+	}
+	if (IsValidTile(this->pending.depot) && IsRailDepotTile(this->pending.depot)) {
+		UpdateSignalsInBuffer();
+		if (Command<Commands::LandscapeClear>::Do(flags, this->pending.depot).Succeeded()) {
+			depots_removed++;
+		}
+		this->pending.depot = INVALID_TILE;
+	}
+
 	AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "ROLLBACK",
-		"best-effort removed corridor rails, stations and throat area (build_failed cleanup)");
+		"reason=" + (this->pending.build_fail_reason.empty() ? std::string("unknown") : this->pending.build_fail_reason) +
+		" rails=" + std::to_string(rails_removed) +
+		" stations=" + std::to_string(stations_removed) +
+		" depots=" + std::to_string(depots_removed) +
+		" trains=" + std::to_string(trains_removed) +
+		" | corridor rails, stations, depot and train of this attempt removed");
 }
 
 bool NeuralBuilder::BuildOneTileStage()
@@ -3709,6 +3759,7 @@ bool NeuralBuilder::BuildFleetStage()
 	ActiveRouteTracker tracker;
 	tracker.company = this->pending.company;
 	tracker.train_id = vid;
+	this->pending.train_id = vid;
 	tracker.station_a = st_a->index;
 	tracker.station_b = st_b->index;
 	tracker.origin_id = this->pending.origin_id;
