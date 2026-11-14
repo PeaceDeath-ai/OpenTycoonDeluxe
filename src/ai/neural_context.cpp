@@ -234,11 +234,17 @@ std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality pe
 		/* Realistic-but-cautious estimate aligned with builder (actual tiles*350+120k,
 		 * ~2.7*dist tiles typical). Builder can attempt+rollback if short. */
 		const int64_t est_cost = static_cast<int64_t>(vp.dist) * 950 + 130000;
+		/* A pair that hangs on an existing station is much more likely to be
+		 * buildable: the corridor is short and it grows the network instead
+		 * of laying a second line through the same wild. */
+		const bool hub = NeuralBuilder::GetInstance().HasHubStation(company, vp.src->location.tile) ||
+		                 NeuralBuilder::GetInstance().HasHubStation(company, vp.dst->location.tile);
 		ss << "    {\"origin_id\": " << (int)vp.src->index.base()
 		   << ", \"dest_id\": " << (int)vp.dst->index.base()
 		   << ", \"dist\": " << vp.dist
 		   << ", \"est_cost\": " << est_cost
 		   << ", \"affordable\": " << ((self_available <= 0 || est_cost <= self_available) ? "true" : "false")
+		   << ", \"hub\": " << (hub ? "true" : "false")
 		   << ", \"cargo\": " << (int)vp.cargo << "}";
 	}
 	ss << "\n  ],\n";
@@ -333,11 +339,14 @@ std::string SerializeWorldContextToJSON(CompanyID company, CompanyPersonality pe
 			if (!first_pp) ss << ",\n";
 			first_pp = false;
 			const int64_t est_cost = static_cast<int64_t>(corr.distance) * 950 + 130000;
+			const bool hub = NeuralBuilder::GetInstance().HasHubStation(company, Town::Get(corr.town_a)->xy) ||
+			                 NeuralBuilder::GetInstance().HasHubStation(company, Town::Get(corr.town_b)->xy);
 			ss << "    {\"origin_id\": " << (int)corr.town_a.base()
 			   << ", \"dest_id\": " << (int)corr.town_b.base()
 			   << ", \"dist\": " << corr.distance
 			   << ", \"est_cost\": " << est_cost
 			   << ", \"affordable\": " << ((self_available <= 0 || est_cost <= self_available) ? "true" : "false")
+			   << ", \"hub\": " << (hub ? "true" : "false")
 			   << ", \"cargo\": \"passengers\"}";
 		}
 		ss << "\n  ],\n";

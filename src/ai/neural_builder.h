@@ -51,6 +51,14 @@ public:
 	bool IsPairBuilt(uint32_t a, uint32_t b) const;
 
 	/**
+	 * @return True when the company already has a station close to the tile.
+	 *         Such a pair can hang on the existing network (hub) instead of
+	 *         starting a corridor through the wild - far more likely to be
+	 *         buildable and it grows the network instead of duplicating it.
+	 */
+	bool HasHubStation(CompanyID company, TileIndex tile, uint radius = 40) const;
+
+	/**
 	 * Attempt to materialize and build a strategic route chosen by the neural model.
 	 * @param decision Validated neural decision payload.
 	 * @return True if construction commenced successfully, false otherwise.

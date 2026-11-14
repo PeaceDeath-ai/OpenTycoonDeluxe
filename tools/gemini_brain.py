@@ -55,8 +55,9 @@ Inputs offered:
   deploy now (money + remaining loan headroom). NEVER pick a pair you cannot fund.
   If infinite_money==true the budget is unlimited: never answer HOLD for money reasons.
 - "valid_pairs": freight, origin = producing industry, dest = consuming industry.
-  Order BUILD_FREIGHT. Each has dist, est_cost (rough loop cost), affordable (bool vs self.available).
-- "passenger_pairs": origin/dest are TOWN IDs. Order BUILD_PASSENGER. Has est_cost/affordable too.
+  Order BUILD_FREIGHT. Each has dist, est_cost (rough loop cost), affordable (bool vs self.available),
+  and hub (true when one end already has a station of ours).
+- "passenger_pairs": origin/dest are TOWN IDs. Order BUILD_PASSENGER. Has est_cost/affordable/hub too.
 - "cargo_chains": {src, hub, dst, in_cargo, out_cargo, dist_in, dist_out}. The hub
   accepts in_cargo and produces out_cargo. Prefer routing both legs through the
   SAME station at the hub (shared node for throughput) instead of duplicating
@@ -75,6 +76,9 @@ Rules:
 - BALANCE THE NETWORK: if built_passenger_lines is well below built_freight_lines,
   answer BUILD_PASSENGER for this round even when a freight pair is also affordable.
   A company that only runs freight never serves its towns.
+- GROW THE NETWORK: prefer a pair with hub=true. It hangs on a station that already
+  exists, so the corridor is short and almost always buildable. A pair with
+  hub=false needs a fresh corridor through the wild and usually fails.
 - If recent_construction_feedback marks a pair as BLOCKED, never pick it again.
 - tracks: 2 for a two-way line, 1 if money is tight (default 1).
 - platform_length follows the haul: 3 for short hops, 4 for 90-150 tiles,
@@ -267,6 +271,10 @@ def local_decide(world):
                 out.append((o, d, dist, est, aff, kind, p))
             except Exception:
                 continue
+        # Pairs that hang on a station we already own come first: their
+        # corridor is short and almost always buildable, while a pair
+        # without a hub needs a fresh track through the wild.
+        out.sort(key=lambda c: (0 if c[6].get("hub") else 1, c[2]))
         return out
 
     freight = candidates(world.get("valid_pairs"), "freight")

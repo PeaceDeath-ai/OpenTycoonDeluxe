@@ -290,8 +290,8 @@ static bool FindDirectionalRailPath(
 	 * estimate: 240k nodes were not enough on a 1024x1024 map and the plan
 	 * failed with "Outbound not found" although a corridor existed. The wider
 	 * the band, the more nodes it needs. */
-	const int band_factor = (max_off_axis > 0) ? (1 + max_off_axis / 40) : 8;
-	int budget = std::min(std::max(60000 * map_scale, mdist * 1500) * band_factor, 2000000);
+	const int band_factor = (max_off_axis > 0) ? (1 + max_off_axis / 40) : 4;
+	int budget = std::min(std::max(60000 * map_scale, mdist * 1500) * band_factor, 900000);
 
 	static const int dxs[4] = { 1, -1, 0, 0 };
 	static const int dys[4] = { 0, 0, 1, -1 };
@@ -1218,6 +1218,16 @@ bool NeuralBuilder::IsPairBuilt(uint32_t a, uint32_t b) const
 	const uint32_t lo = std::min(a, b);
 	const uint32_t hi = std::max(a, b);
 	return this->built_pairs.count({lo, hi}) != 0;
+}
+
+bool NeuralBuilder::HasHubStation(CompanyID company, TileIndex tile, uint radius) const
+{
+	for (const Station *st : Station::Iterate()) {
+		if (st->owner != company) continue;
+		if (!st->facilities.Test(StationFacility::Train)) continue;
+		if (DistanceManhattan(st->xy, tile) <= radius) return true;
+	}
+	return false;
 }
 
 /** Town ids and industry ids share the same numbering space, so passenger
