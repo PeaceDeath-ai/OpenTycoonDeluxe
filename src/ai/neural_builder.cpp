@@ -26,6 +26,8 @@
 #include "../signal_func.h"
 #include "../map_func.h"
 #include "../tile_map.h"
+#include "../newgrf_house.h"
+#include "table/strings.h"
 #include "../landscape_cmd.h"
 #include "../bridge_map.h"
 #include "../bridge.h"
@@ -1866,11 +1868,26 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			if (tt == TileType::Railway && IsPlainRailTile(t)) return true;
 			return false;
 		};
+		/* A house we cannot demolish blocks the corridor for good:
+		 * STR_ERROR_BUILDING_MUST_BE_DEMOLISHED. Protected houses and
+		 * houses of another company can never be removed. */
+		auto house_blocks = [&](TileIndex t) -> bool {
+			if (GetTileType(t) != TileType::House) return false;
+			if (GetTileOwner(t) != this->pending.company) return true;
+			return !CanDeleteHouse(t);
+		};
 
 		for (const std::vector<TileIndex> *vec : { &outbound, &inbound }) {
 			for (TileIndex t : *vec) {
 				if (own_portal(t)) continue;
 				if (hub_throat(t)) continue;
+				if (house_blocks(t)) {
+					blockers++;
+					if (why.empty()) {
+						why = "house @" + std::to_string(t.base()) + " cannot be demolished";
+					}
+					continue;
+				}
 				if (!occupied_by_other(t)) continue;
 				blockers++;
 				if (why.empty()) {
@@ -3116,6 +3133,28 @@ bool NeuralBuilder::BuildOneTileStage()
 		UpdateSignalsInBuffer();
 		auto res = Command<Commands::BuildRail>::Do(flags, cur, this->pending.rail_type, piece, true);
 		UpdateSignalsInBuffer();
+		/* A curve needs flat ground: on a slope it can only run along the
+		 * contour, and the engine answers STR_ERROR_LAND_SLOPED_IN_WRONG_
+		 * DIRECTION. Fall back to the straight piece of the corridor - it
+		 * follows the contour and keeps the ring closed. */
+		if (!res.Succeeded() && res.GetErrorMessage() == STR_ERROR_LAND_SLOPED_IN_WRONG_DIRECTION && next != INVALID_TILE) {
+			const bool curve_piece = (piece != Track::X && piece != Track::Y);
+			const Track straight = ((int)TileX(next) != (int)TileX(cur)) ? Track::X : Track::Y;
+			if (curve_piece && straight != piece) {
+				if (!IsTileFlat(cur)) ReshapeSlopeForRail(cur, straight);
+				UpdateSignalsInBuffer();
+				auto res2 = Command<Commands::BuildRail>::Do(flags, cur, this->pending.rail_type, straight, true);
+				UpdateSignalsInBuffer();
+				if (res2.Succeeded()) {
+					AIThoughtLog::GetInstance().LogStep(this->pending.company.base(), "SLOPE_FALLBACK",
+						"@" + std::to_string(cur.base()) + " curve=" + std::to_string((int)piece) +
+						" -> straight=" + std::to_string((int)straight) +
+						" slope=" + std::to_string((int)GetTileSlope(cur)));
+					piece = straight;
+					res = res2;
+				}
+			}
+		}
 		/* The command itself fills the global signal buffer again. A train
 		 * that moves in the same tick calls UpdateSignalsOnSegment, which
 		 * asserts that the buffer is empty — so flush it right away. */
