@@ -1494,14 +1494,15 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			}
 			return StationSiteResult{};
 		};
-		StationSiteResult s = FindExistingRailStation(decision.company, tile, 16);
+		/* A NEW plot first: the network grows next to the hub it already
+		 * serves. An existing station is only used when no new plot fits -
+		 * approaching an existing one means running into its throat, and the
+		 * train stops there. */
+		StationSiteResult s = try_build(tile);
 		if (s.success) return s;
-		s = try_build(tile);
+		s = FindExistingRailStation(decision.company, tile, 16);
 		if (s.success) return s;
-		/* Wider fallback: reuse a nearby hub/station in larger radius. The
-		 * second and third line of a network must hang on the hub of the
-		 * first one, otherwise every new line starts from scratch and
-		 * collides with the rails that are already on the map. */
+		/* Wider fallback: reuse a nearby hub/station in larger radius. */
 		s = FindExistingRailStation(decision.company, tile, 40);
 		if (s.success) return s;
 		return StationSiteResult{};
@@ -1668,9 +1669,11 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 	 * endpoints (only the four *portal* tiles are), so block them explicitly.
 	 * All rows are blocked: the 2-track throat lays a merge curve on the side
 	 * rows, which is just as incompatible with a crossing corridor.
-	 * EXCEPTION: an EXISTING station is the hub of the network - its throat
-	 * is exactly where the next line has to attach, so it must stay open.
-	 * Blocking it made every line after the first one unfindable. */
+	 * EXCEPTION: none. The throat of an EXISTING hub station carries the rail
+	 * of the line that built it; a new corridor running over it lays a second
+	 * piece on that rail and the train stops dead in the throat (the twelve
+	 * "line_end_no_track" reversals). The network grows by building a NEW
+	 * station next to the hub, never by crossing it. */
 	if (!site_a.existing) {
 		for (TileIndex end : {a_front, a_rear}) {
 			for (uint r = 0; r < site_a.tracks; r++) {
@@ -1843,9 +1846,9 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			       t == a_exit_cont  || t == a_entry_cont  ||
 			       t == b_entry_cont  || t == b_exit_cont;
 		};
-		/* The throat of an EXISTING hub station is already rail and belongs
-		 * to the hub: the new line attaches there, it may not be blocked by
-		 * the hub's own track. */
+		/* The throat of an EXISTING hub station carries the rail of the line
+		 * that built it: a corridor may not run over it, so the hub is not a
+		 * usable endpoint for a new line. */
 		auto hub_throat = [&](TileIndex t) {
 			auto near = [&](TileIndex end, Axis axis, uint tracks) {
 				for (uint r = 0; r < tracks; r++) {
@@ -1881,7 +1884,6 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 		for (const std::vector<TileIndex> *vec : { &outbound, &inbound }) {
 			for (TileIndex t : *vec) {
 				if (own_portal(t)) continue;
-				if (hub_throat(t)) continue;
 				if (house_blocks(t)) {
 					blockers++;
 					if (why.empty()) {
