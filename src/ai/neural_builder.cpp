@@ -1869,11 +1869,12 @@ bool NeuralBuilder::ExecuteDecision(const NeuralDecision &decision)
 			return false;
 		};
 		/* A house we cannot demolish blocks the corridor for good:
-		 * STR_ERROR_BUILDING_MUST_BE_DEMOLISHED. Protected houses and
-		 * houses of another company can never be removed. */
+		 * STR_ERROR_BUILDING_MUST_BE_DEMOLISHED. Protected houses (and houses
+		 * of a town we are not allowed to spoil) can never be removed.
+		 * NOTE: never ask for the owner of a house tile - GetTileOwner()
+		 * asserts on TileType::House, a house belongs to its town. */
 		auto house_blocks = [&](TileIndex t) -> bool {
 			if (GetTileType(t) != TileType::House) return false;
-			if (GetTileOwner(t) != this->pending.company) return true;
 			return !CanDeleteHouse(t);
 		};
 
