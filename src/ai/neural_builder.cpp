@@ -2601,7 +2601,21 @@ void NeuralBuilder::RollbackPendingBuild()
 				}
 			}
 			UpdateSignalsInBuffer();
-			Command<Commands::RemoveFromRailStation>::Do(flags, site, end, false);
+			/* Remove the station with ONE command, using the REAL opposite
+			 * corner of the platform. The assumed end (from the requested
+			 * length/track count) can point at the wrong edge when the plot
+			 * was retried with different dimensions - the command then
+			 * stops in the middle and a tail of platform survives. */
+			TileIndex real_end = end;
+			if (!station_tiles.empty()) {
+				uint mx = TileX(site), my = TileY(site);
+				for (TileIndex t : station_tiles) {
+					mx = std::max(mx, (uint)TileX(t));
+					my = std::max(my, (uint)TileY(t));
+				}
+				real_end = TileXY(mx, my);
+			}
+			Command<Commands::RemoveFromRailStation>::Do(flags, site, real_end, false);
 			UpdateSignalsInBuffer();
 			/* Remove any leftover station tiles the command missed - every
 			 * tile of the real platform, so no tail survives. */
