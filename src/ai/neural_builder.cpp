@@ -3823,29 +3823,32 @@ bool NeuralBuilder::BuildFleetStage()
 	 * Every order is a GOTO_STATION, so the engine never has a reason to
 	 * reverse at all. */
 	Order order_first{}, order_second{}, order_third{}, order_fourth{};
+	/* Load what is there instead of waiting for a full load: a line that
+	 * serves a slow or minor industry would otherwise stand at the platform
+	 * for thousands of ticks and the network would look dead. */
+	const OrderLoadType load_type = OrderLoadType::LoadIfPossible;
 	if (this->pending.depot_on_outbound) {
 		order_first.MakeGoToStation(st_b->index);
 		order_first.SetUnloadType(OrderUnloadType::Unload);
 		order_second.MakeGoToStation(st_a->index);
-		order_second.SetLoadType(OrderLoadType::FullLoad);
+		order_second.SetLoadType(load_type);
 		order_third.MakeGoToStation(st_b->index);
 		order_third.SetUnloadType(OrderUnloadType::Unload);
 		order_fourth.MakeGoToStation(st_a->index);
-		order_fourth.SetLoadType(OrderLoadType::FullLoad);
+		order_fourth.SetLoadType(load_type);
 	} else {
 		order_first.MakeGoToStation(st_a->index);
-		order_first.SetLoadType(OrderLoadType::FullLoad);
+		order_first.SetLoadType(load_type);
 		order_second.MakeGoToStation(st_b->index);
 		order_second.SetUnloadType(OrderUnloadType::Unload);
 		order_third.MakeGoToStation(st_a->index);
-		order_third.SetLoadType(OrderLoadType::FullLoad);
+		order_third.SetLoadType(load_type);
 		order_fourth.MakeGoToStation(st_b->index);
 		order_fourth.SetUnloadType(OrderUnloadType::Unload);
 	}
-	/* "Full load" without a cargo means FULL LOAD ANY: a coal train parked at a
-	 * station whose catchment also holds a farm waits for livestock forever.
-	 * Pin the exact cargo on the loading order so the train only waits for the
-	 * freight it can actually carry.
+	/* The cargo is pinned on the loading order (see the refit below): a train
+	 * parked at a station whose catchment also holds a farm must not wait for
+	 * livestock forever.
 	 * NOTE: the refit must NOT be set before the order is inserted: CmdInsertOrder
 	 * rejects any order whose refit cargo is not CARGO_NO_REFIT (CMD_ERROR), which
 	 * silently left the train with an empty order list. The refit is applied
