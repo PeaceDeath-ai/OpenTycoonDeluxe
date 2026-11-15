@@ -2585,10 +2585,34 @@ void NeuralBuilder::RollbackPendingBuild()
 		const TileIndex end = ax ? TileAddXY(site, (int)len - 1, (int)trk - 1)
 		                         : TileAddXY(site, (int)trk - 1, (int)len - 1);
 		if (!existing) {
+			/* Collect the REAL tiles of the station first. The assumed length
+			 * and track count can be wrong (a retried plot had different
+			 * dimensions), and RemoveFromRailStation then leaves a tail of
+			 * platform behind - the half station that stayed on the map
+			 * after the rollback. */
+			std::vector<TileIndex> station_tiles;
+			if (const BaseStation *bs = BaseStation::GetByTile(site); bs != nullptr) {
+				const Station *st = static_cast<const Station *>(bs);
+				const TileArea ta = st->GetTileArea(StationType::Rail);
+				for (uint y = 0; y < ta.h; y++) {
+					for (uint x = 0; x < ta.w; x++) {
+						station_tiles.push_back(TileAddXY(ta.tile, (int)x, (int)y));
+					}
+				}
+			}
 			UpdateSignalsInBuffer();
 			Command<Commands::RemoveFromRailStation>::Do(flags, site, end, false);
 			UpdateSignalsInBuffer();
-			/* Remove any leftover station tiles the command missed. */
+			/* Remove any leftover station tiles the command missed - every
+			 * tile of the real platform, so no tail survives. */
+			for (TileIndex t : station_tiles) {
+				if (!IsValidTile(t)) continue;
+				if (GetTileType(t) == TileType::Station) {
+					UpdateSignalsInBuffer();
+					Command<Commands::LandscapeClear>::Do(flags, t);
+					stations_removed++;
+				}
+			}
 			for (uint a = 0; a < len; a++) {
 				for (uint b = 0; b < trk; b++) {
 					const TileIndex t = ax ? TileAddXY(site, (int)a, (int)b) : TileAddXY(site, (int)b, (int)a);
@@ -2624,6 +2648,25 @@ void NeuralBuilder::RollbackPendingBuild()
 	cleanup_station(this->pending.site_a, this->pending.site_a_existing);
 	cleanup_station(this->pending.site_b, this->pending.site_b_existing);
 
+	/* How much platform is still lying around? A half station left behind
+	 * after a rollback is what the operator saw on the map. */
+	uint station_tails = 0;
+	auto count_tails = [&](TileIndex site, bool existing) {
+		if (!IsValidTile(site) || existing) return;
+		const uint len = std::max<uint>(1, this->pending.platform_length);
+		const uint trk = std::max<uint>(1, this->pending.tracks);
+		const bool ax = this->pending.platform_axis_x;
+		for (int a = -2; a <= (int)len + 2; a++) {
+			for (int p = -3; p <= (int)trk + 2; p++) {
+				const TileIndex t = ax ? TileAddXY(site, a, p) : TileAddXY(site, p, a);
+				if (!IsValidTile(t)) continue;
+				if (GetTileType(t) == TileType::Station) station_tails++;
+			}
+		}
+	};
+	count_tails(this->pending.site_a, this->pending.site_a_existing);
+	count_tails(this->pending.site_b, this->pending.site_b_existing);
+
 	/* The train and the depot belong to the route that is being undone: they
 	 * must disappear with it. Leaving a depot (and a train parked in it)
 	 * behind an erased line is what made a "line" appear and then vanish
@@ -2652,6 +2695,7 @@ void NeuralBuilder::RollbackPendingBuild()
 		" stations=" + std::to_string(stations_removed) +
 		" depots=" + std::to_string(depots_removed) +
 		" trains=" + std::to_string(trains_removed) +
+		" station_tails_left=" + std::to_string(station_tails) +
 		" | corridor rails, stations, depot and train of this attempt removed");
 }
 
