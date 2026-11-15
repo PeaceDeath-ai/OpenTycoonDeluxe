@@ -1102,7 +1102,7 @@ static void BuildStationCrossovers(CompanyID company, TileIndex front_end, Axis 
 	if (!r1.Succeeded()) {
 		AIThoughtLog::GetInstance().LogStep(company.base(), "CROSS_FAIL",
 			"P build failed @" + std::to_string(P.base()) + " type=" + std::to_string((int)GetTileType(P)) +
-			" owner=" + (GetTileType(P) == TileType::House ? std::string("town") : std::to_string((int)GetTileOwner(P).base())));
+			" owner=" + (IsTileType(P, TileType::House) || IsTileType(P, TileType::Industry) ? std::string("n/a") : std::to_string((int)GetTileOwner(P).base())));
 	}
 
 	/* Turn 2: merge back onto the straight portal track of the departure row.
@@ -1124,7 +1124,7 @@ static void BuildStationCrossovers(CompanyID company, TileIndex front_end, Axis 
 		if (!r2.Succeeded()) {
 			AIThoughtLog::GetInstance().LogStep(company.base(), "CROSS_FAIL",
 				"Q merge failed @" + std::to_string(Q.base()) + " type=" + std::to_string((int)GetTileType(Q)) +
-				" owner=" + (GetTileType(Q) == TileType::House ? std::string("town") : std::to_string((int)GetTileOwner(Q).base())));
+				" owner=" + (IsTileType(Q, TileType::House) || IsTileType(Q, TileType::Industry) ? std::string("n/a") : std::to_string((int)GetTileOwner(Q).base())));
 		}
 	}
 }
