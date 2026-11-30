@@ -1,208 +1,261 @@
-# OpenTTD
+# OpenTycoonDeluxe
+
+**An autonomous AI railway builder living inside the native C++ core of OpenTTD.**
+
+OpenTycoonDeluxe is an experimental fork of [OpenTTD](https://www.openttd.org/) where the AI that
+plans and builds the transport network is not a Squirrel script sitting on top of a narrow API,
+but part of the engine itself. It walks the tile map, queries real construction costs, lays
+track, digs routes through mountains, spans rivers, sites stations and depots, buys rolling
+stock, couples wagons and closes lines into rings — and it writes down every decision it took,
+so a human can read the reasoning afterwards instead of guessing.
+
+The long-term target is a **network**, not a single lucky line: several hub-and-spoke lines
+sharing stations, surviving an already-built map, on a 1000×1000+ map with real relief and
+rivers.
+
+> Status: actively developed. One line is reliable, the second and later lines are the current
+> engineering frontier (see [Known limitations](#known-limitations) and [Roadmap](#roadmap)).
+
+---
+
+## Contents
+
+- [Why](#why)
+- [What is inside](#what-is-inside)
+- [Architecture](#architecture)
+- [Observability](#observability)
+- [Building](#building)
+- [Running the AI](#running-the-ai)
+- [Results](#results)
+- [Known limitations](#known-limitations)
+- [Roadmap](#roadmap)
+- [Licence and upstream](#licence-and-upstream)
+
+---
+
+## Why
+
+OpenTTD's built-in AIs are scripts. They see the world through a filtered API, pay scripting
+overhead per call, and hide their reasoning inside a black box. This project takes the opposite
+route:
+
+1. **The builder is native C++.** It shares the tile map, the command queue and the cost
+   queries with the game, so route validation costs microseconds instead of API round trips.
+2. **The route is planned before anything is built.** A route that cannot be finished used to
+   be discovered half a corridor later, leaving junk rail across the map. Now the whole
+   corridor, all station plots, all bridges and the budget are checked first (`PREFLIGHT_*`).
+3. **Every decision is auditable.** Structured log lines carry coordinates, the reason, the
+   cost and the author of the decision — builder, planner or model.
+4. **The planner can be a model, or not.** A deterministic local planner is the fallback; an
+   optional HTTP bridge can hand the strategic choice to an LLM (local llama.cpp or an
+   OpenAI-compatible proxy). The game never blocks on the network.
+
+---
+
+## What is inside
+
+| Area | State | Notes |
+|---|---|---|
+| Route search over track tiles | works | A\* with turn costs, crossing protection, water guard, bridge hops with real ramps |
+| Preflight of a complete route | works | tiles, bridges, station plots and budget are validated before the first command |
+| Station siting | works | flat land only, houses demolished explicitly, portals on platform level, 1–2 tracks |
+| Station rollback | works | a failed station is removed tile by tile, no platform tails left behind |
+| Depots and branches | works | depot placed on the ring, branch curve chosen from the engine tables |
+| Ring closure | works | A→B and B→A corridors, non-stop orders, no reversing on a closed ring |
+| Rolling stock | works | loco + wagons bought as one batch, auto-coupled, refit to the line cargo |
+| Orders | works | four stop cycle, cargo pinned after insertion (`CmdInsertOrder` rejects refit orders) |
+| Loading policy | works | `LoadIfPossible` — a train leaves with what it has instead of waiting forever |
+| Experience memory | works | decisions, failures and taboo patterns, surfaced in the AI panel |
+| Thought log | works | in-game window listing planner and builder steps |
+| LLM planner bridge | optional | HTTP to a local proxy; offline fallback keeps building |
+| DX12 display driver | works | `-v win32-dx12`, dirty-rect uploads, screen-space shader effects |
+| 3D rolling stock | experimental | OBJ prototypes under `media/models`, not yet wired into the renderer |
+
+---
+
+## Architecture
+
+```
+              ┌──────────────────────┐
+              │  strategic_planner   │  picks the industry/cargo pair
+              │  (native + optional  │  and hands portals to the model
+              │   LLM over HTTP)     │  or to the local heuristic
+              └──────────┬───────────┘
+                         │ decision (action, origin, dest, budget, reasoning)
+                         v
+              ┌──────────────────────┐
+              │   neural_context     │  builds the candidate pair list,
+              │                      │  estimates cost, filters blocked
+              └──────────┬───────────┘
+                         v
+   ┌────────────────────────────────────────────┐
+   │            neural_builder (C++)            │
+   │  preflight → stations → corridors → depots │
+   │  → rolling stock → orders → self-check     │
+   └───────┬───────────────────────┬────────────┘
+           │                       │
+           v                       v
+   ┌───────────────┐       ┌────────────────┐
+   │ experience    │       │  ai_thought_log │
+   │ memory        │       │  (in-game UI)   │
+   └───────────────┘       └────────────────┘
+```
 
-## Table of contents
+| File | Responsibility |
+|---|---|
+| `src/ai/neural_builder.cpp` | the builder itself: pathfinder, stations, depots, bridges, rings, rollback, guards |
+| `src/ai/strategic_planner.cpp` | pair selection, failed-route memory, cooldowns |
+| `src/ai/neural_context.cpp` | candidate generation, cost estimation, affordability |
+| `src/ai/neural_bridge.cpp` | async HTTP bridge to the model, local heuristic fallback |
+| `src/ai/neural_server_mgr.cpp` | embedded llama.cpp server management |
+| `src/ai/experience_memory.cpp` | decisions, failures, taboo rules |
+| `src/ai/ai_thought_log.cpp` | ring buffer behind the in-game thought log |
+| `src/ai/ai_challenge_gui.cpp` | AI Challenge window: server, personality, memory stats |
+| `src/video/win32_dx12.cpp` | DirectX 12 display driver |
+| `src/video/dx12_shaders.hlsl` | post-processing, seasonal tinting, shadows |
+| `tools/gemini_brain.py` | local proxy that translates the game's `/v1/decide` into an OpenAI-compatible chat call |
 
-- 1.0) [About](#10-about)
-    - 1.1) [Downloading OpenTTD](#11-downloading-openttd)
-    - 1.2) [OpenTTD gameplay manual](#12-openttd-gameplay-manual)
-    - 1.3) [Supported platforms](#13-supported-platforms)
-    - 1.4) [Installing and running OpenTTD](#14-installing-and-running-openttd)
-    - 1.5) [Add-on content / mods](#15-add-on-content--mods)
-    - 1.6) [OpenTTD directories](#16-openttd-directories)
-    - 1.7) [Compiling OpenTTD](#17-compiling-openttd)
-- 2.0) [Contact and community](#20-contact-and-community)
-    - 2.1) [Multiplayer games](#21-multiplayer-games)
-    - 2.2) [Contributing to OpenTTD](#22-contributing-to-openttd)
-    - 2.3) [Reporting bugs](#23-reporting-bugs)
-    - 2.4) [Translating](#24-translating)
-- 3.0) [Licensing](#30-licensing)
-- 4.0) [Credits](#40-credits)
+---
+
+## Observability
 
-## 1.0) About
+Every step is a line in `ai_debug_console.log`:
 
-OpenTTD is a transport simulation game based upon the popular game Transport Tycoon Deluxe, written by Chris Sawyer.
-It attempts to mimic the original game as closely as possible while extending it with new features.
+```
+[T+1452] C1 [PREFLIGHT_OK] STEP (0->0) | tiles=152 out=74 in=78 bridges=buildable budget_ok=1 |
+[T+1452] C1 [STATION]      STEP (0->0) | A@517199 (new) B@487535 (new) tracks=2/2 len=3/3 throat=front |
+[T+6020] C1 [FLEET_OK]     STEP (0->0) | loco=SH8B wagons=5 cargo=11 orders=4 |
+[T+6020] C1 [RING]         STEP (0->0) | Ring closed! A->B=1 B->A=1 |
+[T+6058] C1 [TRAIN_STOP]   STEP (0->0) | veh=30 tile=499161(473,487) order=3 cargo=8 cap=105 train came to a halt |
+[T+9000] C1 [PLAN_FAIL]    STEP (0->0) | A@12,44 B@89,97 stuck=3 dist=180 nodes=4211 |
+```
 
-OpenTTD is licensed under the GNU General Public License version 2.0, but includes some 3rd party software under different licenses.
-See the section ["Licensing"](#30-licensing) below for details.
+Counters used in the test loop: `PREFLIGHT_OK/FAIL`, `PLAN_OK/FAIL`, `BRIDGE_FAIL`, `REJECT`,
+`CROSS_GUARD`, `WATER_GUARD`, `ROLLBACK`, `STATION_FAIL`, `FLEET_OK`, `Ring closed`,
+`TRAIN_REVERSE`, `TRAIN_STUCK`.
 
-## 1.1) Downloading OpenTTD
+---
+
+## Building
 
-OpenTTD can be downloaded from the [official OpenTTD website](https://www.openttd.org/).
+Windows, Visual Studio 2022 (or Build Tools), vcpkg with `x64-windows-static`.
+
+```bat
+git clone <this-repo>
+cd OpenTycoonDeluxe
+vcpkg install --triplet=x64-windows-static
+
+cmake -B build -G Ninja ^
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo ^
+  -DCMAKE_TOOLCHAIN_FILE="<vcpkg>/scripts/buildsystems/vcpkg.cmake" ^
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static
 
-Both 'stable' and 'nightly' versions are available for download:
+cmake --build build -j 8
+```
 
-- most people should choose the 'stable' version, as this has been more extensively tested
-- the 'nightly' version includes the latest changes and features, but may sometimes be less reliable
+Dependencies come from `vcpkg.json`, so a plain `cmake` configure with the vcpkg toolchain file
+is enough. The resulting binary is `build/openttd.exe`.
 
-OpenTTD is also available for free on [Steam](https://store.steampowered.com/app/1536610/OpenTTD/), [GOG.com](https://www.gog.com/game/openttd), and the [Microsoft Store](https://www.microsoft.com/p/openttd-official/9ncjg5rvrr1c). On some platforms OpenTTD will be available via your OS package manager or a similar service.
+The DX12 driver is selected at runtime with `-v win32-dx12`.
 
-## 1.2) OpenTTD gameplay manual
+---
 
-OpenTTD has a [community-maintained wiki](https://wiki.openttd.org/), including a gameplay manual and tips.
+## Running the AI
 
-## 1.3) Supported platforms
+```bat
+set OTT_OPEN_AI_CHALLENGE=1
+openttd.exe -v win32-dx12 -g save\test.sav
+```
 
-OpenTTD has been ported to several platforms and operating systems.
+`OTT_OPEN_AI_CHALLENGE=1` auto-starts a neural AI company on load. The builder then works on its
+own: pick a pair, preflight, build stations, close the ring, buy the train.
 
-The currently supported platforms are:
+Without any model the local heuristic planner runs — no network, no keys, same logs. The
+optional model bridge listens on `http://127.0.0.1:8085/v1/decide`:
 
-- Linux (SDL (OpenGL and non-OpenGL))
-- macOS (universal) (Cocoa)
-- Windows (Win32 GDI / OpenGL)
+```bat
+python tools/gemini_brain.py
+```
 
-Other platforms may also work (in particular various BSD systems), but we don't actively test or maintain these.
+The proxy forwards the strategic question to any OpenAI-compatible endpoint (a local llama.cpp
+server or a remote proxy). Endpoint and model are configuration, not code.
 
-### 1.3.1) Legacy support
+---
 
-Platforms, languages and compilers change.
-We'll keep support going on old platforms as long as someone is interested in supporting them, except where it means the project can't move forward to keep up with language and compiler features.
+## Results
 
-We guarantee that every revision of OpenTTD will be able to load savegames from every older revision (excepting where the savegame is corrupt).
-Please report a bug if you find a save that doesn't load.
+A representative 10-minute run on a 1024×1024 map with relief and rivers:
 
-## 1.4) Installing and running OpenTTD
+| Metric | Value |
+|---|---|
+| Lines closed (`Ring closed`) | 6 |
+| Trains bought (`FLEET_OK`) | 6 |
+| Reversals (`TRAIN_REVERSE`) | 0 |
+| Crossings refused (`CROSS_GUARD`) | 0 |
+| Rollbacks (`ROLLBACK`) | 0 |
+| Build failures (`BUILD_FAIL`) | 0 |
+| Route failures (`PLAN_FAIL`) | 11 |
+| Bridge failures (`BRIDGE_FAIL`) | 5 |
 
-OpenTTD is usually straightforward to install, but for more help the wiki [includes an installation guide](https://wiki.openttd.org/en/Manual/Installation).
+The reversal counter is the key health metric: a closed ring must never make a train turn around
+in a throat. The route and bridge failures are the current work item — they cluster on the
+second and later lines, when the map is already populated.
 
-OpenTTD needs some additional graphics and sound files to run.
+---
 
-For some platforms these will be downloaded during the installation process if required.
+## Known limitations
 
-For some platforms, you will need to refer to [the installation guide](https://wiki.openttd.org/en/Manual/Installation).
+- **The second line is the hard one.** After the first ring the map holds rail, stations and
+  bridges; a share of new corridors still fails preflight (`PLAN_FAIL`) or dies on a bridge
+  (`BRIDGE_FAIL`). The failure is always logged with coordinates, and the pair is put on
+  cooldown instead of being retried forever.
+- **Economy is not tuned.** The builder is not yet profitable on a hard difficulty; finances are
+  not a constraint in test runs.
+- **The model is optional and imperfect.** The deterministic planner is what ships; the LLM
+  bridge adds variance. When the model is unavailable the builder must keep working — that is a
+  hard requirement, not a fallback.
+- **3D rolling stock is a prototype.** OBJ models exist, the renderer does not use them yet.
+- **No save/load of builder state.** A loaded game restarts the strategic layer from scratch.
 
-### 1.4.1) Free graphics and sound files
+---
 
-The free data files, split into OpenGFX for graphics, OpenSFX for sounds and
-OpenMSX for music can be found at:
+## Roadmap
 
-- [OpenGFX](https://www.openttd.org/downloads/opengfx-releases/latest)
-- [OpenSFX](https://www.openttd.org/downloads/opensfx-releases/latest)
-- [OpenMSX](https://www.openttd.org/downloads/openmsx-releases/latest)
+**Phase 1 — Network stability (current)**
+- Close the remaining `PLAN_FAIL` / `BRIDGE_FAIL` clusters on a populated map.
+- Hub semantics: lines attach to a shared hub without crossing its throat.
+- Multi-line budget: the cost estimate must account for the network, not one corridor.
+- Fuzz the builder on 20+ seeds; a run is green only with zero reversals.
 
-Please follow the readme of these packages about the installation procedure.
-The Windows installer can optionally download and install these packages.
+**Phase 2 — Real economy**
+- Profitability-aware pair selection, maintenance costs, vehicle replacement.
+- Cargo chains (FIRS): source → hub → destination, not just point-to-point.
+- Timetables and capacity matching (train length vs industry output).
 
-### 1.4.2) Original Transport Tycoon Deluxe graphics and sound files
+**Phase 3 — Scale**
+- 2048×2048 maps, tunnels, multi-track trunk lines, junctions with real signal blocks.
+- Parallel construction of independent lines.
 
-If you want to play with the original Transport Tycoon Deluxe data files you have to copy the data files from the CD-ROM into the baseset/ directory.
-It does not matter whether you copy them from the DOS or Windows version of Transport Tycoon Deluxe.
-The Windows install can optionally copy these files.
+**Phase 4 — Presentation**
+- 3D rolling stock: OBJ/GLB locomotives and wagons through DX12 instancing.
+- Radius-smoothed track curves on top of the tile graph (visual only).
+- Diorama lighting: sun grid, soft shadows, tilt-shift, night loco headlights.
 
-You need to copy the following files:
-- sample.cat
-- trg1r.grf or TRG1.GRF
-- trgcr.grf or TRGC.GRF
-- trghr.grf or TRGH.GRF
-- trgir.grf or TRGI.GRF
-- trgtr.grf or TRGT.GRF
+**Long term**
+- A transport company that survives a full campaign on default difficulty, unattended, with a
+  readable decision log for every line it ever built.
 
-### 1.4.3) Original Transport Tycoon Deluxe music
+---
 
-If you want the Transport Tycoon Deluxe music, copy the appropriate files from the original game into the baseset folder.
-- TTD for Windows: All files in the gm/ folder (gm_tt00.gm up to gm_tt21.gm)
-- TTD for DOS: The GM.CAT file
-- Transport Tycoon Original: The GM.CAT file, but rename it to GM-TTO.CAT
+## Licence and upstream
 
-## 1.5) Add-on content / mods
+This is a fork of OpenTTD and is distributed under the **GNU General Public License v2** —
+see [`COPYING.md`](COPYING.md). All upstream copyright notices are kept.
 
-OpenTTD features multiple types of add-on content, which modify gameplay in different ways.
+OpenTTD is a trademark of the OpenTTD team. This fork is not affiliated with or endorsed by the
+OpenTTD project; it is an independent experiment on top of their codebase.
 
-Most types of add-on content can be downloaded within OpenTTD via the 'Check Online Content' button in the main menu.
+Upstream: <https://github.com/OpenTTD/OpenTTD>
 
-Add-on content can also be installed manually, but that's more complicated; the [OpenTTD wiki](https://wiki.openttd.org/) may offer help with that, or the [OpenTTD directory structure guide](./docs/directory_structure.md).
-
-### 1.5.1) Social Integration
-
-OpenTTD has the ability to load plugins to integrate with Social Platforms like Steam, Discord, etc.
-
-To enable such integration, the plugin for the specific platform has to be downloaded and stored in the `social_integration` folder.
-
-See [OpenTTD's website](https://www.openttd.org), under Downloads, for what plugins are available.
-
-### 1.6) OpenTTD directories
-
-OpenTTD uses its own directory structure to store game data, add-on content etc.
-
-For more information, see the [directory structure guide](./docs/directory_structure.md).
-
-### 1.7) Compiling OpenTTD
-
-If you want to compile OpenTTD from source, instructions can be found in [COMPILING.md](./COMPILING.md).
-
-## 2.0) Contact and Community
-
-'Official' channels
-
-- [OpenTTD website](https://www.openttd.org)
-- [OpenTTD official Discord](https://discord.gg/openttd)
-- IRC chat using #openttd on irc.oftc.net [more info about our irc channel](https://wiki.openttd.org/en/Development/IRC%20channel)
-- [OpenTTD on Github](https://github.com/OpenTTD/) for code repositories and for reporting issues
-- [forum.openttd.org](https://forum.openttd.org/) - the primary community forum site for discussing OpenTTD and related games
-- [OpenTTD wiki](https://wiki.openttd.org/) community-maintained wiki, including topics like gameplay guide, detailed explanation of some game mechanics, how to use add-on content (mods) and much more
-
-'Unofficial' channels
-
-- the OpenTTD wiki has a [page listing OpenTTD communities](https://wiki.openttd.org/en/Community/Community) including some in languages other than English
-
-
-### 2.1) Multiplayer games
-
-You can play OpenTTD with others, either cooperatively or competitively.
-
-See the [multiplayer documentation](./docs/multiplayer.md) for more details.
-
-### 2.2) Contributing to OpenTTD
-
-We welcome contributors to OpenTTD.  More information for contributors can be found in [CONTRIBUTING.md](./CONTRIBUTING.md)
-
-### 2.3) Reporting bugs
-
-Good bug reports are very helpful.  We have a [guide to reporting bugs](./CONTRIBUTING.md#bug-reports) to help with this.
-
-Desyncs in multiplayer are complex to debug and report (some software development skils are required).
-Instructions can be found in [debugging and reporting desyncs](./docs/debugging_desyncs.md).
-
-### 2.4) Translating
-
-OpenTTD is translated into many languages.  Translations are added and updated via the [online translation tool](https://translator.openttd.org).
-
-## 3.0) Licensing
-
-OpenTTD is licensed under the GNU General Public License version 2.0.
-For the complete license text, see the file '[COPYING.md](./COPYING.md)'.
-This license applies to all files in this distribution, except as noted below.
-
-The squirrel implementation in `src/3rdparty/squirrel` is licensed under the Zlib license.
-See `src/3rdparty/squirrel/COPYRIGHT` for the complete license text.
-
-The md5 implementation in `src/3rdparty/md5` is licensed under the Zlib license.
-See the comments in the source files in `src/3rdparty/md5` for the complete license text.
-
-The fmt implementation in `src/3rdparty/fmt` is licensed under the MIT license.
-See `src/3rdparty/fmt/LICENSE.rst` for the complete license text.
-
-The nlohmann json implementation in `src/3rdparty/nlohmann` is licensed under the MIT license.
-See `src/3rdparty/nlohmann/LICENSE.MIT` for the complete license text.
-
-The OpenGL API in `src/3rdparty/opengl` is licensed under the MIT license.
-See `src/3rdparty/opengl/khrplatform.h` for the complete license text.
-
-The catch2 implementation in `src/3rdparty/catch2` is licensed under the Boost Software License, Version 1.0.
-See `src/3rdparty/catch2/LICENSE.txt` for the complete license text.
-
-The icu scriptrun implementation in `src/3rdparty/icu` is licensed under the Unicode license.
-See `src/3rdparty/icu/LICENSE` for the complete license text.
-
-The monocypher implementation in `src/3rdparty/monocypher` is licensed under the 2-clause BSD and CC-0 license.
-See `src/3rdparty/monocypher/LICENSE.md` for the complete license text.
-
-The OpenTTD Social Integration API in `src/3rdparty/openttd_social_integration_api` is licensed under the MIT license.
-See `src/3rdparty/openttd_social_integration_api/LICENSE` for the complete license text.
-
-The atomic datatype support detection in `cmake/3rdparty/llvm/CheckAtomic.cmake` is licensed under the Apache 2.0 license.
-See `cmake/3rdparty/llvm/LICENSE.txt` for the complete license text.
-
-## 4.0) Credits
-
-See [CREDITS.md](./CREDITS.md)
+Route-building ideas were studied in [AdmiralAI](https://github.com/TrueBrain/AdmiralAI)
+(Squirrel, GPL) — reference only, no code is vendored here.
