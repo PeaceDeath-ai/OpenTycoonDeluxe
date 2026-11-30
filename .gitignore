@@ -37,4 +37,7 @@ content_log.txt
 /shot_ai.ps1
 /shot_render.ps1
 /run_stream.bat
+/capture.ps1
+/capture_live.ps1
+/shot.ps1
 
