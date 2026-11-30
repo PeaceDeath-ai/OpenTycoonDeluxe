@@ -16,6 +16,8 @@ rivers.
 > Status: actively developed. One line is reliable, the second and later lines are the current
 > engineering frontier (see [Known limitations](#known-limitations) and [Roadmap](#roadmap)).
 
+![A line closed by the AI builder: a corridor through the forest, a bridge and a running train](docs/screenshots/railway_line.jpg)
+
 ---
 
 ## Contents
