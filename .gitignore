@@ -14,3 +14,27 @@ click_new_game.py
 post_click.py
 send_key.py
 test_fs.ps1
+
+# Local heavy assets: neural models, compiled shaders, caches
+/ai_models/
+*.cso
+__pycache__/
+*.pyc
+
+# Local reference material and third-party AI dissection (GPL code of others)
+/reference/
+/ai_dissection/
+
+# Runtime traces produced by the AI builder (large, machine specific)
+ai_experience.jsonl
+content_log.txt
+
+# Local helper scripts with absolute paths / personal agent context
+/context/
+/_build_ai.bat
+/_shot.ps1
+/kill_servers.bat
+/shot_ai.ps1
+/shot_render.ps1
+/run_stream.bat
+

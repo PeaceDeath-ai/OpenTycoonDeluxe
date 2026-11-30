@@ -4985,6 +4985,34 @@ STR_AI_CONFIG_NAME_VERSION                                      :{RAW_STRING} {Y
 STR_AI_CONFIG_MAX_COMPETITORS                                   :{LTBLUE}Maximum no. competitors: {ORANGE}{COMMA}
 STR_AI_CONFIG_COMPETITORS_INTERVAL                              :{LTBLUE}Interval between starting of competitors: {ORANGE}{COMMA} minute{P "" s}
 
+# AI challenge window (native neural builder)
+STR_AI_CHALLENGE_CAPTION                                         :{WHITE}AI Challenge
+STR_AI_CHALLENGE_SERVER_FRAME                                     :{WHITE}Neural server
+STR_AI_CHALLENGE_SERVER_START                                     :Start server
+STR_AI_CHALLENGE_SERVER_START_TOOLTIP                              :{BLACK}Start the embedded neural inference server
+STR_AI_CHALLENGE_SERVER_STOP                                      :Stop server
+STR_AI_CHALLENGE_SERVER_ONLINE                                   :Server online (port {NUM})
+STR_AI_CHALLENGE_SERVER_OFFLINE                                  :Server offline
+STR_AI_CHALLENGE_MODEL                                           :Model: {STRING}
+STR_AI_CHALLENGE_BOTS_FRAME                                      :{WHITE}Competitors
+STR_AI_CHALLENGE_BOT_COUNT                                       :Count: {NUM}
+STR_AI_CHALLENGE_INTERVAL                                        :Interval: {NUM}
+STR_AI_CHALLENGE_PERSONALITY                                     :Personality: {STRING}
+STR_AI_CHALLENGE_PRESET_MIXED                                    :Mixed
+STR_AI_CHALLENGE_PRESET_PASSENGER                                :Passenger
+STR_AI_CHALLENGE_PRESET_FREIGHT                                  :Freight
+STR_AI_CHALLENGE_PRESET_BALANCED                                 :Balanced
+STR_AI_CHALLENGE_PRESET_AGGRESSIVE                               :Aggressive
+STR_AI_CHALLENGE_LAUNCH                                          :Launch
+STR_AI_CHALLENGE_LAUNCH_TOOLTIP                                   :{BLACK}Start the AI arena with the current settings
+STR_AI_CHALLENGE_LAUNCHED                                        :Launched {NUM} AI companies
+STR_AI_CHALLENGE_MEMORY_FRAME                                    :{WHITE}Experience memory
+STR_AI_CHALLENGE_MEMORY_STATS                                    :Decisions: {NUM}, failures: {NUM}, taboo: {NUM}
+STR_AI_CHALLENGE_LAST_DECISION                                   :Last decision: {STRING}
+STR_AI_THOUGHT_LOG_CAPTION                                       :{WHITE}AI thought log
+STR_AI_THOUGHT_LOG_OPEN                                          :Thought log
+STR_AI_THOUGHT_LOG_OPEN_TOOLTIP                                   :{BLACK}Open the log of the AI decisions
+
 STR_AI_CONFIG_MOVE_UP                                           :{BLACK}Move Up
 STR_AI_CONFIG_MOVE_UP_TOOLTIP                                   :{BLACK}Move selected AI up in the list
 STR_AI_CONFIG_MOVE_DOWN                                         :{BLACK}Move Down

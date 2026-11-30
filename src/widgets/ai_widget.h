@@ -32,4 +32,22 @@ enum AIConfigWidgets : WidgetID {
 	WID_AIC_CONTENT_DOWNLOAD = WID_AIC_TEXTFILE + to_underlying(TextfileType::ContentEnd), ///< Download content button.
 };
 
+/** Widgets of the neural builder controls added to #AIConfigWindow. */
+enum AINeuralConfigWidgets : WidgetID {
+	WID_AIC_AI_SERVER_STATUS = WID_AIC_CONTENT_DOWNLOAD + 1, ///< Neural inference server status text.
+	WID_AIC_AI_SERVER_TOGGLE,      ///< Start/stop the embedded neural inference server.
+	WID_AIC_AI_MODEL_NAME,         ///< Currently selected model / engine description.
+	WID_AIC_AI_THOUGHT_LOG,        ///< Open the AI thought log window.
+	WID_AIC_AI_PERSONALITY,        ///< Cycle through personality presets.
+	WID_AIC_AI_MEMORY_STATS,       ///< Experience memory statistics text.
+	WID_AIC_AI_LAST_DECISION,      ///< Last neural decision text.
+};
+
+/** Widgets of the #AIThoughtLogWindow class. */
+enum AIThoughtLogWidgets : WidgetID {
+	WID_AITL_BACKGROUND,      ///< Window background panel.
+	WID_AITL_LIST,            ///< Matrix with the log lines.
+	WID_AITL_SCROLLBAR,       ///< Scrollbar of the log.
+};
+
 #endif /* WIDGETS_AI_WIDGET_H */

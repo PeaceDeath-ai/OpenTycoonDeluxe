@@ -1,0 +1,28 @@
+{
+  "format": "3dgrf_v1",
+  "name": "Default 3D High-Poly Railway Consists",
+  "version": "1.0",
+  "models": {
+    "steam_locomotive": {
+      "mesh": "locomotives/steam_locomotive.obj",
+      "type": "engine",
+      "scale": 1.0,
+      "color_scheme": {
+        "cab": [0.12, 0.38, 0.20],
+        "boiler": [0.22, 0.24, 0.26],
+        "chassis": [0.75, 0.15, 0.12],
+        "dome": [0.92, 0.78, 0.28]
+      }
+    },
+    "passenger_wagon": {
+      "mesh": "wagons/passenger_wagon.obj",
+      "type": "wagon",
+      "scale": 1.0,
+      "color_scheme": {
+        "body": [0.15, 0.32, 0.45],
+        "roof": [0.70, 0.72, 0.75],
+        "bogies": [0.20, 0.20, 0.22]
+      }
+    }
+  }
+}

@@ -743,6 +743,18 @@ enum class WindowClass : uint16_t {
 	 */
 	Help,
 
+	/**
+	 * AI Challenge arena; %Window numbers:
+	 *   - 0 = #AIChallengeWidgets
+	 */
+	AiChallenge,
+
+	/**
+	 * AI thought log; %Window numbers:
+	 *   - 0 = #AIThoughtLogWidgets
+	 */
+	AiThoughtLog,
+
 	Invalid = 0xFFFF, ///< Invalid window.
 };
 
