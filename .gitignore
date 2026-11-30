@@ -8,6 +8,8 @@ docs/source/*
 /vcpkg_installed
 *.log
 screenshots/
+!docs/screenshots/
+!docs/screenshots/*.jpg
 *.tmp
 *.py
 click_new_game.py
